@@ -18,7 +18,7 @@ def server_options():
             settings.MAX_UPLOAD_REQUEST_BYTES, settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         ),
     }
-    trusted_proxy = os.environ.get("HOUSE_BILLS_TRUSTED_PROXY", "").strip()
+    trusted_proxy = getattr(settings, "HOUSE_BILLS_TRUSTED_PROXY", "")
     if trusted_proxy:
         # The operator's private network and header-replacing proxy establish trust.
         options.update(

@@ -61,17 +61,16 @@ def test_unsafe_linked_sqlite_is_reported_and_rejected(monkeypatch, tmp_path):
     assert not (tmp_path / "unsafe.sqlite3").exists()
 
 
-def test_proxy_trust_names_the_proxy_and_accepts_forwarded_scheme_and_address(monkeypatch):
-    monkeypatch.delenv("HOUSE_BILLS_TRUSTED_PROXY", raising=False)
+def test_proxy_trust_names_the_proxy_and_accepts_forwarded_scheme_and_address(settings):
     options = server.server_options()
     assert options["threads"] == 2
     assert options["clear_untrusted_proxy_headers"] is True
     assert "trusted_proxy" not in options
-    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "*")
+    settings.HOUSE_BILLS_TRUSTED_PROXY = "*"
     options = server.server_options()
     assert options["trusted_proxy"] == "*"
     assert options["trusted_proxy_headers"] == {"x-forwarded-for", "x-forwarded-proto"}
-    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "172.20.0.4")
+    settings.HOUSE_BILLS_TRUSTED_PROXY = "172.20.0.4"
     options = server.server_options()
     assert options["trusted_proxy"] == "172.20.0.4"
 
@@ -157,6 +156,7 @@ def production_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("HOUSE_BILLS_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("HOUSE_BILLS_CSRF_TRUSTED_ORIGINS", "https://bills.invalid")
     monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "")
+    monkeypatch.delenv("HOUSE_BILLS_TRUSTED_PROXY_FILE", raising=False)
 
 
 def import_production_settings():
@@ -189,19 +189,28 @@ def test_production_reports_an_unreadable_secret_file(monkeypatch, tmp_path):
     assert "Read HOUSE_BILLS_SECRET_KEY_FILE" in result.stderr
 
 
-def test_production_trusts_the_forwarded_scheme_only_for_a_named_proxy(monkeypatch, tmp_path):
+@pytest.mark.parametrize("proxy_source", [None, "environment", "file"])
+def test_production_shares_resolved_proxy_with_waitress(monkeypatch, tmp_path, proxy_source):
     production_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "house_bills.settings.production")
     monkeypatch.setenv("HOUSE_BILLS_SECRET_KEY", "synthetic-production-test-key-" * 3)
-    snippet = "import house_bills.settings.production as p; print(p.SECURE_PROXY_SSL_HEADER)"
-    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "172.20.0.4")
+    proxy = "172.20.0.4"
+    if proxy_source == "file":
+        proxy_file = tmp_path / "trusted-proxy"
+        proxy_file.write_text(f"{proxy}\n", encoding="utf-8")
+        monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY_FILE", str(proxy_file))
+    elif proxy_source == "environment":
+        monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", proxy)
+
+    snippet = (
+        "from django.conf import settings\n"
+        "from house_bills.server import server_options\n"
+        "print(settings.SECURE_PROXY_SSL_HEADER)\n"
+        "print(server_options().get('trusted_proxy'))"
+    )
     result = subprocess.run(
         [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "('HTTP_X_FORWARDED_PROTO', 'https')"
-    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "")
-    result = subprocess.run(
-        [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=10
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "None"
+    expected = ["('HTTP_X_FORWARDED_PROTO', 'https')", proxy] if proxy_source else ["None", "None"]
+    assert result.stdout.splitlines() == expected
