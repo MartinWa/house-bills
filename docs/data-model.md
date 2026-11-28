@@ -117,16 +117,11 @@ water-only bill from a vendor configured for water and waste collection needs
 review for the missing waste allocation. Tank emptying cannot fill the collection
 requirement. See [missing invoices](reporting.md#missing-invoices).
 
-Choose **Not sent this month** once for a missing combined bill, with a required
-reason. Existing service-specific annotations retain their original vendor,
-service, month and reason through later configuration changes. New annotations
-or changes to their scope must match the current schedule and service configuration.
-A later receipt takes precedence. After reviewing an approved bill with an absent
-service, use **Confirm service not sent after review**
-on that allocation and explicitly confirm the review. This binds the annotation
-to the approved invoice revision. A subsequent correction requires a new review.
-The stale confirmation remains as history and cannot excuse a missing bill.
-A later explicit allocation takes precedence. Manage annotations through
+Marking a missing combined bill as **Not sent this month**, and confirming an absent
+service after review, are described in [missing invoices](reporting.md#missing-invoices).
+Annotations retain their original vendor, service, month and reason through later
+configuration changes; new annotations or changes to their scope must match the
+current schedule and service configuration. Manage them through
 **Months with no invoice**, also available on each service form.
 
 Configuration forms, direct model saves and configuration actions share validation.
@@ -232,80 +227,9 @@ identity, allocation and reporting paths as uploaded ones. They provide no sourc
 PDF, so source view/download, re-parsing and storage recovery are unavailable; their
 display name is `Manual entry #<id>`. The nonempty-hash unique index applies only to
 uploaded documents. Backups keep their database row and review snapshot but require
-no recoverable original. Bulk ledger backfills use the same manual-entry service;
-see [review](review.md#manual-invoices-without-an-original).
-
-## Persistence services
-
-`record_extraction()` appends a private proposal with page evidence and parser metadata.
-Every successful extraction remains in review; errors can retain partial candidates.
-Production parsing also records proposed vendor/property assignments and full
-readable page evidence. Unknown, ambiguous and unreadable sources remain visible
-review items even when their extraction attempt failed.
-Re-parsing never updates approved allocations or usage.
-
-`resolve_section_property()` checks saved mappings for each billing section and returns
-its house, the vendor's default property when nothing matches, an unknown assignment
-when no default is configured, or a validation error for conflicting keys.
-
-`approve_review()` is the explicit review persistence boundary.
-It requires an active authenticated reviewer and the expected review revision. It
-validates the proposed headers and allocations, replaces normalized rows atomically,
-records a snapshot and increments the revision. A stale request, conflicting approved
-identity, invalid unit, unknown property or financial mismatch rolls back the entire
-change, preserving previous approvals. A different amount due requires explicit
-confirmation and is retained separately from invoice total. Manual proposals, and
-manual documents without an extraction attempt, can be approved without a supported
-parser.
-
-The web workflow uses `approve_document_review()` to check the observed extraction
-revision and invoice identity before calling `approve_review()` in the same short
-transaction. A first manual invoice is created and approved atomically. Competing
-submissions cannot create another bill for the same original. Signed form context
-binds the document, target invoice, observed revisions and immutable source evidence.
-Opening a review page or adding a form row does not write billing records.
-
-One document retains at most one invoice. This invariant was confirmed by the owner on
-2026-11-18 and is enforced through a uniqueness migration: vendors send one
-invoice per PDF and a bundled mailing arrives as separate PDFs, so a combined PDF is
-split before upload rather than modeled as multiple invoices. The migration aborts
-without changing records if installation data still contains duplicates. Re-parsing
-can propose a different reference/vendor/type for that invoice, while its approved
-identity and values remain unchanged until accepted. Unchanged row evidence is
-retained; manual/changed values carry an explicit manual-review marker, the selected
-source page and an unlocated zero bounding box. Extraction attempts and earlier approved
-snapshots retain original evidence.
-
-Document review retrieves the document's single invoice directly; no invoice ranking
-remains. A single invoice can still allocate several properties, and `shared` folders
-and multi-property publication are unaffected by the invariant.
-
-Approval checks each allocation's net plus VAT against its gross total, then allocation
-totals and rounding against the header. Explicit demand and waste fraction splits follow
-the [parser convention](parsing.md#configuration-and-versions). Usage must match the
-allocation category. Electricity consumption uses kWh;
-the Effektavgift subcategory (`electricity_demand`) uses billed kW. Water uses m³ and Waste
-uses kg; Other can retain kWh, m³ or kg. Billed power remains separate from additive consumption.
-Repeated usage for the same section/period/basis is prohibited; overlapping electricity
-consumption periods with the same property, source service and basis require review.
-Usage reversals and replacements retain their separate bases;
-[approved reporting](reporting.md#consumption-and-electricity-selection) selects canonical
-electricity without changing approved values.
-
-Model saves perform validation and reject direct edits to approved allocations and
-audit history. Row constraints protect low-level writes, but cross-row reconciliation
-and revision history depend on the review service. Application code must use this
-service for approved changes rather than bulk updates. PDF processing and filesystem
-operations stay outside its short IMMEDIATE database transaction.
-After approval commits, original publication runs under the shared storage lock;
-failed moves preserve approved values and a recoverable publication journal.
-See [uploads and private originals](ingestion.md).
-
-Explicit whole-document deletion removes its invoices, allocations, usage, review
-revisions and extraction attempts together. The delete form binds the observed invoice
-and extraction revisions, and file cleanup resumes from a private deletion receipt.
-The removed document's checksum no longer prevents a fresh upload of the same PDF.
-
-Public tests use invented data. Candidate text, identifiers, source paths and approval
-snapshots are private database content. Authenticated screens expose reviewed values
-and private source PDFs; raw candidate JSON and approval snapshots have no export route.
+no recoverable original. Entering manual invoices is described in
+[review](review.md#manual-invoices-without-an-original); bulk ledger backfills in
+[development](development.md#ledger-backfill).
+The persistence services behind these records — `record_extraction()`,
+`approve_review()`, storage locking, deletion and publication — are documented for
+developers in [development](development.md#persistence-services).

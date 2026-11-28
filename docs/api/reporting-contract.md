@@ -215,7 +215,7 @@ Invoice amounts are scaled for display only. Coverage shows expected month separ
 from actual billed intervals; review links remain conditional on returned paths.
 
 Regenerate with `python -m tools.generate_reporting_examples` and verify with `--check`
-in the Linux development image. See [Grafana verification](../api.md#grafana-verification)
+in the Linux development image. See [Grafana verification](../development.md#grafana-verification)
 for the disposable integration. Existing reporting modes and the Automation-only
 invoice-coverage adapter keep their contracts. Consumer edits, provisioning and
 deployment are separate.

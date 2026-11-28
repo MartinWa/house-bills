@@ -1,7 +1,7 @@
 # Windows edits source; databases, environments and caches stay on Linux volumes.
 name: house-bills-development
 services:
-  app:
+  house-bills:
     build:
       context: .
       target: development

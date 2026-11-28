@@ -20,7 +20,7 @@ findings=""
 deny=0
 
 run_ruff() {
-  docker compose -f compose.development.yaml run --rm --no-deps app "$@" 2>/dev/null
+  docker compose -f compose.development.yaml run --rm --no-deps house-bills "$@" 2>/dev/null
 }
 
 out="$(run_ruff ruff check --no-cache "${files[@]}")"; rc=$?

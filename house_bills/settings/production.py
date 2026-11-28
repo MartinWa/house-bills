@@ -6,7 +6,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
-from .base import DATA_DIR, PARSER_PLUGINS_VALUE, env_bool, env_list, env_text
+from .base import DATA_DIR, PARSER_PLUGINS_VALUE, env_list, env_text
 
 SECRET_KEY = env_text("HOUSE_BILLS_SECRET_KEY")
 ALLOWED_HOSTS = env_list("HOUSE_BILLS_ALLOWED_HOSTS")
@@ -33,5 +33,11 @@ SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 SECURE_HSTS_PRELOAD = False
-if env_bool("HOUSE_BILLS_TRUST_PROXY"):
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+HOUSE_BILLS_TRUSTED_PROXY = env_text("HOUSE_BILLS_TRUSTED_PROXY")
+
+
+def proxy_ssl_header(trusted_proxy: str) -> tuple[str, str] | None:
+    return ("HTTP_X_FORWARDED_PROTO", "https") if trusted_proxy.strip() else None
+
+
+SECURE_PROXY_SSL_HEADER = proxy_ssl_header(HOUSE_BILLS_TRUSTED_PROXY)

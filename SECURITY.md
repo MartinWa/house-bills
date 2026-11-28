@@ -1,5 +1,7 @@
 # Security
 
+## Self-hosting
+
 House Bills is intended for a small, trusted, private self-hosted installation.
 Keep it behind private HTTPS access and an existing managed reverse proxy, with
 no published application port or router forwarding. Run a configured non-root
@@ -19,7 +21,7 @@ failure: each counted failure refreshes the timestamp of the row for that userna
 address and user agent, and the failures in one row age out together one hour after its
 most recent counted failure, so the lockout can end before the full hour. The address is
 the connection's peer address, which Waitress resolves from the trusted proxy's
-`X-Forwarded-For` when `HOUSE_BILLS_TRUST_PROXY` is enabled, so a caller cannot pick its
+`X-Forwarded-For` when `HOUSE_BILLS_TRUSTED_PROXY` is set, so a caller cannot pick its
 own bucket by sending that header; a wildcard or untrusted proxy peer could still forge
 it (evasion only; see the proxy trust warning in the
 [deployment guide](docs/deployment.md)).

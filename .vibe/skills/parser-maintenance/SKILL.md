@@ -6,8 +6,9 @@ description: Load this skill when adding or fixing an invoice PDF parser, layout
 # Parser maintenance (house-bills)
 
 Follow the repository guidelines in `AGENTS.md` and the full contracts in
-[docs/parsing.md](../../docs/parsing.md) and
-[docs/parser-results.md](../../docs/parser-results.md). Load those docs before
+[docs/parser-authoring.md](../../../docs/parser-authoring.md),
+[docs/parser-results.md](../../../docs/parser-results.md) and the user-facing
+[docs/parsing.md](../../../docs/parsing.md). Load those docs before
 changing extraction code; the summary below is a routing aid, not a replacement.
 
 ## Hard rules
@@ -54,13 +55,13 @@ Example parser files under `docs/examples/parsers/`; the image ships no parser c
    property conflicts and preserved approvals as the change requires.
 3. Verify inside the containers, from the repository root:
    ```sh
-   docker compose -f compose.development.yaml run --rm app ruff check bills house_bills tests tools docs/api/example.py manage.py
-   docker compose -f compose.development.yaml run --rm app ruff format --check bills house_bills tests tools docs/api/example.py manage.py
-   docker compose -f compose.development.yaml run --rm app pytest -q
+   docker compose -f compose.development.yaml run --rm house-bills ruff check bills house_bills tests tools docs/api/example.py manage.py
+   docker compose -f compose.development.yaml run --rm house-bills ruff format --check bills house_bills tests tools docs/api/example.py manage.py
+   docker compose -f compose.development.yaml run --rm house-bills pytest -q
    ```
 4. After installing a parser update, rebuild the image and explicitly re-parse
    the selected retained documents: `python manage.py parse_documents <id>...`
    inside the app container. Never re-parse broadly.
 5. For interactive changes and releases, run the Chromium checks
    (`docker compose -f compose.development.yaml run --rm browser python -m tools.run_browser`)
-   and the disposable production probe in `docs/deployment.md`.
+   and the disposable production probe in `docs/development.md`.

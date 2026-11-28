@@ -192,7 +192,7 @@ results in the Utility analysis dashboard.
 `analytics_examples` section alongside the existing paginated projections. Regenerate
 with `python -m tools.generate_reporting_examples` in the Linux development image;
 verify with `--check`. Validate the documented dashboard with the
-[Grafana verification](../api.md#grafana-verification) procedure. Keep consumer-specific
+[Grafana verification](../development.md#grafana-verification) procedure. Keep consumer-specific
 configuration, generators and test scenarios with the consumer.
 
 Within a snapshot the API reuses canonical electricity selection. House constraints

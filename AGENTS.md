@@ -16,16 +16,16 @@ Use Linux containers, including on Windows; run from the repository root:
 
 ```sh
 # Build/start development; open http://localhost:8001/
-docker compose -f compose.development.yaml up --build -d app
+docker compose -f compose.development.yaml up --build -d house-bills
 # Create login account
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
+docker compose -f compose.development.yaml exec house-bills python manage.py createsuperuser
 # Lint and formatting
-docker compose -f compose.development.yaml run --rm app ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
-docker compose -f compose.development.yaml run --rm app ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
 # Python tests
-docker compose -f compose.development.yaml run --rm app pytest -q
+docker compose -f compose.development.yaml run --rm house-bills pytest -q
 # Private-data hygiene; add --untracked to include files git does not ignore yet
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py
+docker compose -f compose.development.yaml run --rm house-bills python tools/check_no_private_data.py
 # Build/run isolated Chromium checks
 docker compose -f compose.development.yaml build browser
 docker compose -f compose.development.yaml run --rm browser python -m tools.run_browser
@@ -39,11 +39,11 @@ Use English identifiers, comments, and documentation. Follow existing convention
 
 Follow the [data model](docs/data-model.md): money uses signed integer minor units; quantities use signed integer thousandths. Route approved changes through review services; preserve immutable extraction evidence and review history. Keep PDF processing and filesystem operations outside database write transactions.
 
-Follow [parser maintenance](docs/parsing.md) and the [candidate contract](docs/parser-results.md). Layouts live as example plugins in `docs/examples/parsers/` and are installed from a directory, never compiled into the image; extraction must never approve records.
+Follow [parser authoring](docs/parser-authoring.md) and the [candidate contract](docs/parser-results.md). Layouts live as example plugins in `docs/examples/parsers/` and are installed from a directory, never compiled into the image; extraction must never approve records.
 
 ## Tests
 
-Add synthetic regressions for parser and operational changes. Generate PDFs through `tests/synthetic.py` or `tests/current_formats.py`. Run Chromium for interactive changes and releases, then the [disposable local production container probe](docs/deployment.md#disposable-production-probe).
+Add synthetic regressions for parser and operational changes. Generate PDFs through `tests/synthetic.py` or `tests/current_formats.py`. Run Chromium for interactive changes and releases, then the [disposable local production container probe](docs/development.md#disposable-production-probe).
 
 For PR reviews, tests do not need to be rerun locally because the CI pipeline already covers them. Review CI results for the current PR commit and report failing, pending, or missing checks.
 

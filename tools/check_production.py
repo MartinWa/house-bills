@@ -445,7 +445,7 @@ def run_server(*, migrate, trust_proxy, restored_data=None):
     environment = {
         **os.environ,
         "HOUSE_BILLS_MIGRATE_ON_START": str(migrate).lower(),
-        "HOUSE_BILLS_TRUST_PROXY": str(trust_proxy).lower(),
+        "HOUSE_BILLS_TRUSTED_PROXY": "*" if trust_proxy else "",
     }
     if restored_data is not None:
         environment["HOUSE_BILLS_DATA_DIR"] = str(restored_data)

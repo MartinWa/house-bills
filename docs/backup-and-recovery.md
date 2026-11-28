@@ -1,4 +1,4 @@
-# Operational backup and recovery
+# Backup and recovery
 
 This is the canonical procedure for database/original backup and clean restoration.
 Packages contain configuration, accounts, password hashes, sessions, invoices,
@@ -13,7 +13,7 @@ Create an ignored `private/recovery.compose.yaml` with installation-specific pat
 
 ```yaml
 services:
-  app:
+  house-bills:
     volumes:
       - ${APP_BACKUP_PATH:?Set private backup storage}:/backups
       - ${APP_RECOVERY_CONFIG_PATH:?Set private recovery configuration}:/recovery:ro
@@ -28,8 +28,8 @@ with `--config`; it does not export environment variables or guess configuration
 ## Create and verify
 
 ```sh
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py backup_bills /backups/example-001 --config /recovery/operator.env --config /recovery/installation.compose.yaml
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py verify_backup /backups/example-001
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py backup_bills /backups/example-001 --config /recovery/operator.env --config /recovery/installation.compose.yaml
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py verify_backup /backups/example-001
 ```
 
 Existing destinations are rejected. Backup takes the startup-migration and
@@ -57,7 +57,7 @@ restorable. Checksums detect corruption; trust and protect the backup source.
 For a disposable development instance:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app python manage.py backup_bills /state/backups/example-001 --config /state/development/.development-secret
+docker compose -f compose.development.yaml run --rm house-bills python manage.py backup_bills /state/backups/example-001 --config /state/development/.development-secret
 ```
 
 That includes only its generated secret and stays on the development volume.
@@ -69,7 +69,7 @@ establish Windows permissions.
 ## Restore into a clean instance
 
 ```sh
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py restore_bills /backups/example-001 /restores/example-001
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py restore_bills /backups/example-001 /restores/example-001
 ```
 
 The destination must not exist and must be outside the running instance and
@@ -88,16 +88,75 @@ reviewed environment. Use distinct proxy routing and
 `HOUSE_BILLS_MIGRATE_ON_START=false` for its first startup:
 
 ```sh
-docker compose run --rm app python manage.py migrate --check
-docker compose run --rm app python manage.py check --deploy --database default
-docker compose up -d app
+docker compose run --rm house-bills python manage.py migrate --check
+docker compose run --rm house-bills python manage.py check --deploy --database default
+docker compose up -d house-bills
 ```
 
 Sign in and check configuration, totals, signed consumption, correction history,
 Reports and exact-byte authenticated downloads. Confirm anonymous source blocking.
 For interrupted uploads/publication, run `python manage.py recover_documents` in
 the restored instance. Complete receipts resume intake/publication; incomplete or
-malformed files remain for inspection. See [ingestion recovery](ingestion.md#recovery-and-backup-coordination).
+malformed files remain for inspection. See [recovery and backup coordination](#recovery-and-backup-coordination) below.
 
 Verify this process on the intended host before normal real-data use. Retain the
 original installation and backup until the separate restored instance is checked.
+
+## Recovery and backup coordination
+
+`bills.storage.ingest_pdf(stream, filename=...)` is the shared intake service for web
+uploads and the later folder importer. It stores the original, runs initial parsing
+and returns `(document, duplicate)`. Manual documents never enter this service;
+`recover_documents`, `publish_original` and `retry_document` skip them. Exact duplicates retain the existing attempt.
+Storage recovery resumes initial parsing when no attempt was committed; selected
+re-parsing creates a new proposal and preserves approved values.
+`register_invoice_identity()` and the optional vendor argument to `record_extraction()`
+register recognized identities without approved allocations. Different files with
+the same vendor/reference/kind remain proposals and show source links for review.
+The existing unique approved-identity constraint prevents double approval.
+
+Complete uploads first enter private `.staging` files. A flushed, atomically written
+JSON receipt preserves the hash and original filename even if the first database
+write fails. Document staging and publication paths form a durable journal. Intake
+and publication flush bytes and directories before committing the final database
+path. Interrupted moves can be resumed whether the bytes are still at the old path
+or already at the destination. Storage failures preserve the journal and source.
+An exact duplicate can restore a missing original without changing approved values.
+A checksum mismatch preserves the damaged file and requires operator inspection.
+
+Use **Retry storage** for an existing document. To recover all complete receipts and
+journal entries, including uploads interrupted before their database row existed:
+
+```sh
+docker compose run --rm house-bills python manage.py recover_documents
+```
+
+For development replace `docker compose` with
+`docker compose -f compose.development.yaml`. Recovery is repeatable and returns a
+nonzero exit status for remaining storage failures or invalid receipts. Invalid
+receipts and incomplete staging files are retained for inspection; files without a
+complete receipt are never treated as accepted uploads. Re-upload an interrupted
+input stream or an original whose bytes are no longer present.
+
+Intake, publication, source opening and the extraction/approval persistence services
+coordinate through the process-shared `MEDIA_ROOT/.originals.lock`. Application code
+must use these services. Acquire the storage lock before starting database writes;
+do not wrap file operations in request-wide or caller-owned database transactions.
+An approval commits before its publication callback. A failed callback preserves
+approved rows and recovery publishes the fully approved inbox original later.
+
+`backup_bills` holds the startup-migration lock and `bills.storage.originals_lock()`
+for the whole SQLite backup-API snapshot and originals copy, including staging receipts,
+partial uploads and journaled files. Supported billing/storage writers wait for this lock;
+account changes can continue against the live database after the consistent snapshot.
+Do not copy a live database/WAL as separate ordinary files.
+
+`verify_backup` checks the package manifest, every file's size/checksum, SQLite integrity,
+foreign keys and recoverable document references. Manual documents are checked for an
+empty checksum and absent paths instead of recoverable bytes. `restore_bills` requires a new directory
+outside live storage and retains supplied recovery configuration for operator review.
+See [mount recovery storage](#mount-recovery-storage), [create and verify](#create-and-verify)
+and [restore into a clean instance](#restore-into-a-clean-instance) above for private
+mounts, commands and the clean-instance verification procedure. Synthetic tests and the
+[production probe](development.md#disposable-production-probe) verify restoration locally;
+verification on the intended NAS remains pending.

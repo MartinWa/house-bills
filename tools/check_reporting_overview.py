@@ -16,7 +16,7 @@ def run(dashboard):
         else:
             source = urlsplit(target["url"])
             target["url"] = (
-                source._replace(scheme="http", netloc="app:8000")
+                source._replace(scheme="http", netloc="house-bills:8000")
                 .geturl()
                 .replace("$__combineValues(property_id=,,&,${property:csv})", "property_id=1")
                 .replace("${__timeFrom:date:YYYY-MM-DD}", "2026-01-01")

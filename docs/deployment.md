@@ -1,4 +1,4 @@
-# Private deployment
+# Deployment
 
 The application provides one Waitress process with two threads, Django authentication,
 staff billing configuration, private PDF uploads, deterministic parsing, manual review
@@ -27,6 +27,37 @@ excluded. Production copies application code, collected static files and smoke-c
 tools; no tests or development dependencies are shipped. Static assets are readable by
 the configured non-root runtime. Original storage has no public URL route.
 
+## Upload limits and storage paths
+
+`HOUSE_BILLS_MAX_PDF_UPLOAD_BYTES` sets the byte limit from 1 through 104857600;
+the default is 20971520. Django's streaming upload handler enforces the actual file
+limit before CSRF parses the request, while preserving normal CSRF checks. Waitress
+also caps the entire request at the file limit plus 64 KiB for multipart fields.
+Configure the HTTPS proxy's request limit consistently. Rejected input creates no
+document or published original.
+
+Originals live under `MEDIA_ROOT`, normally `/data/invoices` in production and
+`/state/development/invoices` in development. Newly created directories and files
+have modes 0700 and 0600 respectively. The database stores relative paths.
+
+```text
+inbox/{full-sha256}.pdf
+{property-or-shared}/{vendor-slug}/{year}/
+    {invoice-date}_{sanitized-reference-or-id}_{hash-prefix}.pdf
+```
+
+An uploaded document holds exactly one invoice, and that invoice must be approved
+before its original is published. Properties come from the approved billing sections.
+A document covering both houses has one original under `shared`. The invoice date and
+reference determine the filename and the invoice's vendor names its folder.
+An occupied or reserved destination adds a numeric suffix; differing bytes are never
+overwritten. Explicit approved corrections can move the same original to its new
+reviewed path. The authenticated download URL stays stable.
+One document retains at most one invoice; the uniqueness migration enforces the
+invariant after the owner's 2026-11-18 confirmation.
+
+The upload, duplicate and review flow is described in [uploads and private originals](ingestion.md).
+
 ## Configure and initialize
 
 Copy `.env.example` to an untracked `.env` (`Copy-Item .env.example .env` in PowerShell)
@@ -35,7 +66,7 @@ For local evaluation, build from the working copy with the local-build override,
 always builds the production target and tags `house-bills:local`:
 
 ```sh
-docker compose -f compose.yaml -f compose.local-build.yaml build app
+docker compose -f compose.yaml -f compose.local-build.yaml build house-bills
 ```
 
 Generate a random secret with that image and keep it across restarts:
@@ -55,10 +86,10 @@ docker run --rm house-bills:local python -c "import secrets; print(secrets.token
 | `HOUSE_BILLS_UPDATE_CHECK` | Check public GitHub release metadata; defaults to `true`. Set `false` to disable outbound checks. |
 | `HOUSE_BILLS_MIGRATE_ON_START` | Apply migrations before serving; defaults to `true`. |
 | `HOUSE_BILLS_MAX_PDF_UPLOAD_BYTES` | Original PDF limit; defaults to 20971520 (20 MiB), with 64 KiB extra request allowance. |
-| `HOUSE_BILLS_TRUST_PROXY` | Trust the proxy's `X-Forwarded-Proto` and `X-Forwarded-For`; the sign-in limit applies to a username and the connection address Waitress resolves from them. Defaults to `false`. |
+| `HOUSE_BILLS_TRUSTED_PROXY` | Address of the reverse proxy allowed to set `X-Forwarded-Proto` and `X-Forwarded-For`, or `*` for any peer on the private network; empty by default. See [SECURITY.md](../SECURITY.md#self-hosting) for the sign-in rate-limit consequence. |
 | `HOUSE_BILLS_PARSER_PLUGINS` | Absolute path to the operator-managed parser directory mounted read-only (recommended `/parsers`). Empty by default; without it nothing is parsed. |
 | `HOUSE_BILLS_PARSER_PLUGINS_FILE` | Read the parser directory from a Docker or Podman secret file instead of the value above. |
-| `APP_UID`, `APP_GID` | Non-root numeric container process IDs. |
+| `PUID`, `PGID` | Non-root numeric container process IDs. |
 | `APP_DATA_PATH` | Absolute private host-local data directory. |
 | `APP_PARSER_PATH` | Existing operator-owned host directory bound read-only at `/parsers` by `compose.parser-plugins.yaml`. |
 | `HOUSE_BILLS_NETWORK` | Private network name the base file creates; defaults to `house-bills`. |
@@ -66,7 +97,7 @@ docker run --rm house-bills:local python -c "import secrets; print(secrets.token
 | `PROXY_NETWORK` | Existing private Docker network joined by `compose.proxy-network.yaml`. |
 
 After a release is published, select its tested `ghcr.io/martinwa/house-bills:X.Y.Z`
-tag or immutable digest and run `docker compose pull app`. Each release publishes
+tag or immutable digest and run `docker compose pull house-bills`. Each release publishes
 `linux/amd64` and `linux/arm64` under one image index; a host pulls the platform it
 runs. Keep the selected version/digest with the recovery configuration; avoid
 silently following `latest` for installation upgrades. The local Docker build sets
@@ -100,7 +131,7 @@ matches the HTTPS reverse proxy, and add the same `-f` override to every command
 
 | Pattern | How to run it |
 | --- | --- |
-| Proxy container on the same network | Attach it with `docker network connect house-bills <proxy-container>` (or the `HOUSE_BILLS_NETWORK` you set) and forward to `app:8000`. |
+| Proxy container on the same network | Attach it with `docker network connect house-bills <proxy-container>` (or the `HOUSE_BILLS_NETWORK` you set) and forward to `house-bills:8000`. |
 | Proxy that already owns a private network | Add `-f compose.proxy-network.yaml` and set `PROXY_NETWORK` to that network. |
 | Proxy running on the host | Add `-f compose.host-port.yaml`; the app is published on `127.0.0.1:${HOUSE_BILLS_HOST_PORT:-8000}`. |
 
@@ -108,29 +139,28 @@ An installation created from an earlier `compose.yaml` joined an external proxy 
 default; add `-f compose.proxy-network.yaml` with `PROXY_NETWORK` set to that network to
 keep the same attachment. The data directory is unchanged either way.
 
-When the proxy terminates HTTPS, set `HOUSE_BILLS_TRUST_PROXY=true` and configure it to
-discard visitor-supplied `X-Forwarded-Proto` and replace it with the original scheme,
-and to set `X-Forwarded-For` to the visitor's address. Trust applies to peers that can
-reach the application port, so restrict this network to trusted proxy peers, and never
-publish the application port directly. Waitress removes untrusted forwarding headers and,
-when proxy trust is enabled, keeps only the scheme and forwarded-address headers, which it
-resolves into the request's connection address; the sign-in limit applies to a username
-and that address, never to a header the caller sets itself. Because that trust is a
-wildcard peer, a visitor who reaches the port directly can still forge the forwarded
-value and so evade the username and address pairing. Secure cookies and HTTPS redirects
-stay enabled.
+When the proxy terminates HTTPS, set `HOUSE_BILLS_TRUSTED_PROXY` to the proxy's address
+or `*`, and configure it to discard visitor-supplied `X-Forwarded-Proto` and replace it
+with the original scheme, and to set `X-Forwarded-For` to the visitor's address. Trust
+applies to peers that can reach the application port, so restrict this network to trusted
+proxy peers, and never publish the application port directly. Waitress removes untrusted
+forwarding headers and, when proxy trust is enabled, keeps only the scheme and
+forwarded-address headers, which it resolves into the request's connection address. The
+consequence for sign-in rate limiting — the address pairing and the forgery caveat of a
+wildcard trusted peer — is documented in [SECURITY.md](../SECURITY.md#self-hosting).
+Secure cookies and HTTPS redirects stay enabled.
 
 ```sh
 docker compose config --quiet
-docker compose run --rm app python manage.py migrate --noinput
-docker compose run --rm app python manage.py createsuperuser
-docker compose run --rm app python manage.py check --deploy --database default
-docker compose up -d app
-docker compose logs --tail=100 app
+docker compose run --rm house-bills python manage.py migrate --noinput
+docker compose run --rm house-bills python manage.py createsuperuser
+docker compose run --rm house-bills python manage.py check --deploy --database default
+docker compose up -d house-bills
+docker compose logs --tail=100 house-bills
 ```
 
 For a local build, keep one override set and use
-`docker compose -f compose.yaml -f compose.local-build.yaml up -d app`, which builds
+`docker compose -f compose.yaml -f compose.local-build.yaml up -d house-bills`, which builds
 the production target because the override pins `pull_policy: build`.
 
 `check --deploy` retains the reference's visible W005/W021 warnings: this private service
@@ -145,9 +175,9 @@ With `HOUSE_BILLS_MIGRATE_ON_START=false`, missing databases or pending migratio
 startup without initializing the schema. Run and verify the separate migration first:
 
 ```sh
-docker compose run --rm app python manage.py migrate --noinput
-docker compose run --rm app python manage.py migrate --check
-docker compose up -d app
+docker compose run --rm house-bills python manage.py migrate --noinput
+docker compose run --rm house-bills python manage.py migrate --check
+docker compose up -d house-bills
 ```
 
 Image replacement must retain `/data` and the private environment. Follow
@@ -160,8 +190,9 @@ API token hashes also persist in that database, so clients can keep the same tok
 across image updates. A Grafana client must retain its own database and encryption key
 across Grafana updates; see [Grafana setup](api.md#approved-reporting-and-grafana).
 Originals live in `/data/invoices`, with authenticated downloads and resumable staging
-and publication. See [uploads and private originals](ingestion.md) for recovery and
-the shared-lock contract used by operational backups.
+and publication. See [uploads and private originals](ingestion.md) for the upload flow,
+and [recovery and backup coordination](backup-and-recovery.md#recovery-and-backup-coordination)
+for recovery and the shared-lock contract used by operational backups.
 
 ## Parser directory
 
@@ -181,8 +212,8 @@ after copying the reviewed files you want to install:
 APP_PARSER_PATH=/opt/house-bills/parsers
 HOUSE_BILLS_PARSER_PLUGINS=/parsers
 
-docker compose -f compose.yaml -f compose.parser-plugins.yaml up -d app
-docker compose -f compose.yaml -f compose.parser-plugins.yaml run --rm app \
+docker compose -f compose.yaml -f compose.parser-plugins.yaml up -d house-bills
+docker compose -f compose.yaml -f compose.parser-plugins.yaml run --rm house-bills \
   python manage.py parsers --check
 ```
 
@@ -259,17 +290,17 @@ release in `HOUSE_BILLS_IMAGE`, pull it, then stop the serving instance before a
 schema migrations:
 
 ```sh
-docker compose pull app
-docker compose stop app
-docker compose run --rm app python manage.py migrate --noinput
-docker compose run --rm app python manage.py migrate --check
-docker compose run --rm app python manage.py check --deploy --database default
-docker compose up -d app
-docker compose logs --tail=100 app
+docker compose pull house-bills
+docker compose stop house-bills
+docker compose run --rm house-bills python manage.py migrate --noinput
+docker compose run --rm house-bills python manage.py migrate --check
+docker compose run --rm house-bills python manage.py check --deploy --database default
+docker compose up -d house-bills
+docker compose logs --tail=100 house-bills
 ```
 
 For a local build, add the same Compose overrides and run
-`docker compose -f compose.yaml -f compose.local-build.yaml build app` before stopping
+`docker compose -f compose.yaml -f compose.local-build.yaml build house-bills` before stopping
 the app instead of pulling.
 Confirm configuration, approved totals, signed usage, correction history, Reports and
 authenticated original downloads. Run the clean-restoration procedure independently;
@@ -281,33 +312,4 @@ use backup restoration for rollback.
 
 Releases never deploy or update an installation automatically.
 
-## Disposable production probe
-
-This invokes the same production checks as CI. The temporary data disappears when
-the container exits; no installation configuration or real invoice data is used.
-
-```sh
-docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /data:mode=1777 --tmpfs /tmp --mount type=bind,source="$(pwd)/docs/examples/parsers",target=/parsers,readonly --env HOUSE_BILLS_PARSER_PLUGINS=/parsers --env HOUSE_BILLS_SECRET_KEY=synthetic-container-check-key-never-for-runtime-000000000000000000 --env HOUSE_BILLS_ALLOWED_HOSTS=ci.invalid house-bills:local python -m tools.check_production
-```
-
-The probe requires an installed parser directory: a parsed synthetic upload is part of
-what it verifies, and the image ships none.
-
-Mount a secret file and set `HOUSE_BILLS_SECRET_KEY_FILE` instead of
-`HOUSE_BILLS_SECRET_KEY` to probe that path. The recovery configuration inside the probe
-records the effective settings either way.
-
-The probe verifies parsed/manual upload and review, correction history, reporting, duplicates,
-private source access, migration guards and static/HTTPS behavior. It also checks parser
-directory path policy, load status, fingerprints, the host implementation digest the
-corrections require and the read-only mount, that
-`parsers --check` rejects a configured vendor format with no installed parser even for an
-empty or missing directory, and that a single-file parser loads when mounted. The strict
-`docker run` check and the Chromium job mount the same reviewed directory read-only,
-because neither build context contains parser code. CI also copies
-`docs/examples/parsers/` into an operator-owned directory and runs the probe through
-`compose.parser-plugins.yaml`, so the override, effective non-root UID, read-only mount,
-denied writes and storage-path rejection are exercised together. It creates
-a checksum-verified backup, restores all database rows and originals into a new directory,
-then starts that instance with migrations disabled and checks authenticated HTTP reports
-and original downloads. This establishes local image behavior, not NAS deployment.
+For local image verification with synthetic data, run the [disposable production probe](development.md#disposable-production-probe) from the development guide.

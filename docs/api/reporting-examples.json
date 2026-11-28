@@ -542,7 +542,7 @@
         "source": "url",
         "parser": "backend",
         "format": "table",
-        "url": "http://app:8000/api/v1/reports/missing-invoices?property_id=1&limit=200",
+        "url": "http://house-bills:8000/api/v1/reports/missing-invoices?property_id=1&limit=200",
         "root_selector": "(contract_version = 1 ? ($p := $; $message := \"Showing \" & $string($count(items)) & \" of \" & $string(count) & \" matching\" & (has_more ? \"; more pages available\" : \"\"); $count(items) = 0 ? [{\"page_message\": (count = 0 ? \"No matching records\" : $message)}] : $map(items, function($r) { $merge([$r, {\"page_message\": $message, \"cost_display\": ($type($r.gross_minor) = \"number\" ? $string($r.gross_minor / 100) & \" \" & $r.currency : \"Unknown\")}]) })) : $unsupported_reporting_contract())",
         "url_options": {
           "method": "GET"
@@ -579,7 +579,7 @@
         "source": "url",
         "parser": "backend",
         "format": "table",
-        "url": "http://app:8000/api/v1/reports/review-queue?property_id=1&limit=200",
+        "url": "http://house-bills:8000/api/v1/reports/review-queue?property_id=1&limit=200",
         "root_selector": "(contract_version = 1 ? ($p := $; $message := \"Showing \" & $string($count(items)) & \" of \" & $string(count) & \" matching\" & (has_more ? \"; more pages available\" : \"\"); $count(items) = 0 ? [{\"page_message\": (count = 0 ? \"No matching records\" : $message)}] : $map(items, function($r) { $merge([$r, {\"page_message\": $message, \"cost_display\": ($type($r.gross_minor) = \"number\" ? $string($r.gross_minor / 100) & \" \" & $r.currency : \"Unknown\")}]) })) : $unsupported_reporting_contract())",
         "url_options": {
           "method": "GET"
@@ -616,7 +616,7 @@
         "source": "url",
         "parser": "backend",
         "format": "table",
-        "url": "http://app:8000/api/v1/reports/attention?property_id=1&limit=200",
+        "url": "http://house-bills:8000/api/v1/reports/attention?property_id=1&limit=200",
         "root_selector": "(contract_version = 1 ? ($p := $; $message := \"Showing \" & $string($count(items)) & \" of \" & $string(count) & \" matching\" & (has_more ? \"; more pages available\" : \"\"); $count(items) = 0 ? [{\"page_message\": (count = 0 ? \"No matching records\" : $message)}] : $map(items, function($r) { $merge([$r, {\"page_message\": $message, \"cost_display\": ($type($r.gross_minor) = \"number\" ? $string($r.gross_minor / 100) & \" \" & $r.currency : \"Unknown\")}]) })) : $unsupported_reporting_contract())",
         "url_options": {
           "method": "GET"
@@ -658,7 +658,7 @@
         "source": "url",
         "parser": "backend",
         "format": "table",
-        "url": "http://app:8000/api/v1/reports/invoice-costs?property_id=1&limit=200",
+        "url": "http://house-bills:8000/api/v1/reports/invoice-costs?property_id=1&limit=200",
         "root_selector": "(contract_version = 1 ? ($p := $; $message := \"Showing \" & $string($count(items)) & \" of \" & $string(count) & \" matching\" & (has_more ? \"; more pages available\" : \"\"); $count(items) = 0 ? [{\"page_message\": (count = 0 ? \"No matching records\" : $message)}] : $map(items, function($r) { $merge([$r, {\"page_message\": $message, \"cost_display\": ($type($r.gross_minor) = \"number\" ? $string($r.gross_minor / 100) & \" \" & $r.currency : \"Unknown\")}]) })) : $unsupported_reporting_contract())",
         "url_options": {
           "method": "GET"
