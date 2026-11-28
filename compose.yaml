@@ -1,12 +1,12 @@
 # Installation-specific values come from private .env configuration.
 services:
-  app:
+  house-bills:
     image: "${HOUSE_BILLS_IMAGE:?Set a tested local or released image tag or digest}"
     env_file: "${HOUSE_BILLS_ENV_FILE:-.env}"
     environment:
       DJANGO_SETTINGS_MODULE: house_bills.settings.production
       HOUSE_BILLS_DATA_DIR: /data
-    user: "${APP_UID:?Set a non-root APP_UID}:${APP_GID:?Set APP_GID}"
+    user: "${PUID:?Set a non-root PUID}:${PGID:?Set PGID}"
     volumes:
       - "${APP_DATA_PATH:?Set a private host-local data directory}:/data"
     restart: unless-stopped

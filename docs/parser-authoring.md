@@ -223,8 +223,8 @@ print(candidate.to_dict())
 Then place the file in the mounted directory and verify the load:
 
 ```sh
-# Host directory is owned by the operator, readable but not writable by APP_UID.
-docker compose -f compose.yaml -f compose.parser-plugins.yaml run --rm app \
+# Host directory is owned by the operator, readable but not writable by PUID.
+docker compose -f compose.yaml -f compose.parser-plugins.yaml run --rm house-bills \
   python manage.py parsers --check
 ```
 

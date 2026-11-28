@@ -162,8 +162,8 @@ their retained Layout 01 evidence without replacing reviewed headers, periods or
 weights. Preview the changes first, then explicitly apply them with a staff user ID:
 
 ```sh
-docker compose -f compose.development.yaml exec app python manage.py split_waste_costs --property PROPERTY_ID
-docker compose -f compose.development.yaml exec app python manage.py split_waste_costs --property PROPERTY_ID --apply --reviewer STAFF_USER_ID
+docker compose -f compose.development.yaml exec house-bills python manage.py split_waste_costs --property PROPERTY_ID
+docker compose -f compose.development.yaml exec house-bills python manage.py split_waste_costs --property PROPERTY_ID --apply --reviewer STAFF_USER_ID
 ```
 
 Each applied correction adds a review revision and keeps earlier snapshots intact.
@@ -208,7 +208,7 @@ Earlier extraction metadata and review snapshots remain immutable. Use the match
 command for each operation:
 
 ```sh
-docker compose -f compose.development.yaml exec app python manage.py split_electricity_demand --property PROPERTY_ID --apply --reviewer STAFF_USER_ID
+docker compose -f compose.development.yaml exec house-bills python manage.py split_electricity_demand --property PROPERTY_ID --apply --reviewer STAFF_USER_ID
 ```
 
 The command continues after stale or invalid invoice corrections, prints each

@@ -172,6 +172,6 @@ def test_parser_plugin_override_is_optional_read_only_and_never_creates_paths():
     )
     assert "read_only: true" in override and "create_host_path: false" in override
     assert "cap_drop" not in override and "no-new-privileges" not in override
-    assert 'user: "${APP_UID:?Set a non-root APP_UID}:${APP_GID:?Set APP_GID}"' in base
+    assert 'user: "${PUID:?Set a non-root PUID}:${PGID:?Set PGID}"' in base
     assert "read_only: true" in base and "no-new-privileges:true" in base
     assert "HOUSE_BILLS_PARSER_PLUGINS=/parsers" in example

@@ -17,16 +17,16 @@ so a local upload parses without extra setup. The image targets themselves conta
 parser code.
 
 ```sh
-docker compose -f compose.development.yaml build app
-docker compose -f compose.development.yaml run --rm app ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
-docker compose -f compose.development.yaml run --rm app ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py
-docker compose -f compose.development.yaml run --rm app python manage.py check --database default
-docker compose -f compose.development.yaml run --rm app python manage.py makemigrations --check --dry-run
-docker compose -f compose.development.yaml run --rm app python manage.py export_api_schema --check
-docker compose -f compose.development.yaml run --rm app pytest -q
-docker compose -f compose.development.yaml exec -T app python -m tools.check_http
-docker compose -f compose.development.yaml exec -T app python manage.py migrate --check
+docker compose -f compose.development.yaml build house-bills
+docker compose -f compose.development.yaml run --rm house-bills ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills python tools/check_no_private_data.py
+docker compose -f compose.development.yaml run --rm house-bills python manage.py check --database default
+docker compose -f compose.development.yaml run --rm house-bills python manage.py makemigrations --check --dry-run
+docker compose -f compose.development.yaml run --rm house-bills python manage.py export_api_schema --check
+docker compose -f compose.development.yaml run --rm house-bills pytest -q
+docker compose -f compose.development.yaml exec -T house-bills python -m tools.check_http
+docker compose -f compose.development.yaml exec -T house-bills python manage.py migrate --check
 ```
 
 The HTTP checks require the development service to be running. The private-data check
@@ -42,7 +42,7 @@ tree as well. The check needs a git work tree and fails with a clear message out
 one:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py --untracked
+docker compose -f compose.development.yaml run --rm house-bills python tools/check_no_private_data.py --untracked
 ```
 
 Application tests cover synthetic

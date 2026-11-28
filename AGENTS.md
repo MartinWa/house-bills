@@ -16,16 +16,16 @@ Use Linux containers, including on Windows; run from the repository root:
 
 ```sh
 # Build/start development; open http://localhost:8001/
-docker compose -f compose.development.yaml up --build -d app
+docker compose -f compose.development.yaml up --build -d house-bills
 # Create login account
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
+docker compose -f compose.development.yaml exec house-bills python manage.py createsuperuser
 # Lint and formatting
-docker compose -f compose.development.yaml run --rm app ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
-docker compose -f compose.development.yaml run --rm app ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills ruff check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
+docker compose -f compose.development.yaml run --rm house-bills ruff format --check bills house_bills tests tools docs/api/example.py docs/examples/parsers manage.py
 # Python tests
-docker compose -f compose.development.yaml run --rm app pytest -q
+docker compose -f compose.development.yaml run --rm house-bills pytest -q
 # Private-data hygiene; add --untracked to include files git does not ignore yet
-docker compose -f compose.development.yaml run --rm app python tools/check_no_private_data.py
+docker compose -f compose.development.yaml run --rm house-bills python tools/check_no_private_data.py
 # Build/run isolated Chromium checks
 docker compose -f compose.development.yaml build browser
 docker compose -f compose.development.yaml run --rm browser python -m tools.run_browser

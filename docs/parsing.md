@@ -157,7 +157,7 @@ After changing configuration or installing a parser update, explicitly re-parse
 selected retained document IDs:
 
 ```sh
-docker compose -f compose.development.yaml exec -T app python manage.py parse_documents 12 19
+docker compose -f compose.development.yaml exec -T house-bills python manage.py parse_documents 12 19
 ```
 
 For production use the production Compose service. Each document gets a new immutable

@@ -246,7 +246,7 @@ def generate():
                     "source": "url",
                     "parser": "backend",
                     "format": "table",
-                    "url": f"http://app:8000/api/v1/reports/{endpoint}?property_id=1&limit=200",
+                    "url": f"http://house-bills:8000/api/v1/reports/{endpoint}?property_id=1&limit=200",
                     "root_selector": (
                         "(contract_version = 1 ? ($p := $; "
                         '$message := "Showing " & $string($count(items)) & " of " & $string(count) '

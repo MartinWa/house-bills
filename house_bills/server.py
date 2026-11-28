@@ -7,8 +7,6 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from waitress import serve
 
-from .settings.base import env_bool
-
 
 def server_options():
     options = {
@@ -20,10 +18,11 @@ def server_options():
             settings.MAX_UPLOAD_REQUEST_BYTES, settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         ),
     }
-    if env_bool("HOUSE_BILLS_TRUST_PROXY"):
+    trusted_proxy = os.environ.get("HOUSE_BILLS_TRUSTED_PROXY", "").strip()
+    if trusted_proxy:
         # The operator's private network and header-replacing proxy establish trust.
         options.update(
-            trusted_proxy="*",
+            trusted_proxy=trusted_proxy,
             trusted_proxy_count=1,
             trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto"},
         )

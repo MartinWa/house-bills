@@ -106,9 +106,9 @@ Use a dedicated disposable Compose project and an unused host port:
 
 ```powershell
 $env:HOUSE_BILLS_DEV_PORT = '8006'
-docker compose -p house-bills-cli-browser -f compose.development.yaml up -d --no-build app
+docker compose -p house-bills-cli-browser -f compose.development.yaml up -d --no-build house-bills
 # Wait until http://localhost:8006/login/ responds before running setup.
-docker compose -p house-bills-cli-browser -f compose.development.yaml exec -T -e HOUSE_BILLS_BROWSER_CHECK=true app python -m tests.browser.setup
+docker compose -p house-bills-cli-browser -f compose.development.yaml exec -T -e HOUSE_BILLS_BROWSER_CHECK=true house-bills python -m tests.browser.setup
 playwright-cli -s=house-bills-cli open http://localhost:8006/
 playwright-cli -s=house-bills-cli run-code --filename=tests/browser/review.js
 playwright-cli -s=house-bills-cli close

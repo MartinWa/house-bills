@@ -1,6 +1,6 @@
 # Build from this working copy instead of deploying a published image.
 services:
-  app:
+  house-bills:
     image: house-bills:local
     pull_policy: build
     build:

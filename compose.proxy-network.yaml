@@ -1,6 +1,6 @@
 # Join an existing private proxy network instead of the default Compose network.
 services:
-  app:
+  house-bills:
     networks:
       - managed-proxy
 networks:

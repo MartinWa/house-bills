@@ -2,7 +2,7 @@
 # installed directory such as a copy of docs/examples/parsers. It requires an existing
 # operator-owned host directory outside APP_DATA_PATH; it is never created automatically.
 services:
-  app:
+  house-bills:
     environment:
       HOUSE_BILLS_PARSER_PLUGINS: /parsers
     volumes:

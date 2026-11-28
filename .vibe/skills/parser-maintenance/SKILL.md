@@ -55,9 +55,9 @@ Example parser files under `docs/examples/parsers/`; the image ships no parser c
    property conflicts and preserved approvals as the change requires.
 3. Verify inside the containers, from the repository root:
    ```sh
-   docker compose -f compose.development.yaml run --rm app ruff check bills house_bills tests tools docs/api/example.py manage.py
-   docker compose -f compose.development.yaml run --rm app ruff format --check bills house_bills tests tools docs/api/example.py manage.py
-   docker compose -f compose.development.yaml run --rm app pytest -q
+   docker compose -f compose.development.yaml run --rm house-bills ruff check bills house_bills tests tools docs/api/example.py manage.py
+   docker compose -f compose.development.yaml run --rm house-bills ruff format --check bills house_bills tests tools docs/api/example.py manage.py
+   docker compose -f compose.development.yaml run --rm house-bills pytest -q
    ```
 4. After installing a parser update, rebuild the image and explicitly re-parse
    the selected retained documents: `python manage.py parse_documents <id>...`

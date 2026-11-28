@@ -11,9 +11,9 @@ Create a staff account, sign in and open **User → Administration**.
 From the repository root, with Docker running:
 
 ```sh
-docker compose -f compose.development.yaml up --build -d app
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
-docker compose -f compose.development.yaml logs --tail=100 app
+docker compose -f compose.development.yaml up --build -d house-bills
+docker compose -f compose.development.yaml exec house-bills python manage.py createsuperuser
+docker compose -f compose.development.yaml logs --tail=100 house-bills
 ```
 
 Open <http://localhost:8001/> and sign in. Set `HOUSE_BILLS_DEV_PORT` in the shell to

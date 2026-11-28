@@ -40,7 +40,7 @@ def request(path, body=None):
 
 def query(kind, mode, property_ids=(), *, date_from="2026-01-01", date_to="2026-02-01"):
     params = "&".join(f"property_id={key}" for key in property_ids)
-    url = f"http://app:8000/api/v1/reports/{kind}?mode={mode}&date_from={date_from}&date_to={date_to}&{params}"
+    url = f"http://house-bills:8000/api/v1/reports/{kind}?mode={mode}&date_from={date_from}&date_to={date_to}&{params}"
     target = {
         "refId": "A",
         "datasource": {"type": PLUGIN, "uid": DATASOURCE_UID},
@@ -274,7 +274,7 @@ assert result.returncode == 0, result.stdout + result.stderr
 print('Documented sequential setup, upload, approval, correction and reports passed.')
 """
     subprocess.run(
-        [*COMPOSE, "exec", "-T", "app", "python", "-c", script],
+        [*COMPOSE, "exec", "-T", "house-bills", "python", "-c", script],
         input=credential + "\n",
         env=environment,
         text=True,
@@ -301,7 +301,7 @@ def check(credentials, environment, overview=None, *, extra_check=None):
             "uid": DATASOURCE_UID,
             "type": PLUGIN,
             "access": "proxy",
-            "jsonData": {"auth_method": "bearerToken", "allowedHosts": ["http://app:8000"]},
+            "jsonData": {"auth_method": "bearerToken", "allowedHosts": ["http://house-bills:8000"]},
             "secureJsonData": {"bearerToken": credentials["reporting"]},
         },
     )

@@ -1,7 +1,7 @@
 # Disposable HTTP/Grafana transport check; it never uses development installation data.
 name: house-bills-api-check
 services:
-  app:
+  house-bills:
     image: house-bills:development
     init: true
     command: ["python", "-m", "tools.api_check_server"]

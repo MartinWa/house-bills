@@ -13,7 +13,7 @@ Create an ignored `private/recovery.compose.yaml` with installation-specific pat
 
 ```yaml
 services:
-  app:
+  house-bills:
     volumes:
       - ${APP_BACKUP_PATH:?Set private backup storage}:/backups
       - ${APP_RECOVERY_CONFIG_PATH:?Set private recovery configuration}:/recovery:ro
@@ -28,8 +28,8 @@ with `--config`; it does not export environment variables or guess configuration
 ## Create and verify
 
 ```sh
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py backup_bills /backups/example-001 --config /recovery/operator.env --config /recovery/installation.compose.yaml
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py verify_backup /backups/example-001
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py backup_bills /backups/example-001 --config /recovery/operator.env --config /recovery/installation.compose.yaml
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py verify_backup /backups/example-001
 ```
 
 Existing destinations are rejected. Backup takes the startup-migration and
@@ -57,7 +57,7 @@ restorable. Checksums detect corruption; trust and protect the backup source.
 For a disposable development instance:
 
 ```sh
-docker compose -f compose.development.yaml run --rm app python manage.py backup_bills /state/backups/example-001 --config /state/development/.development-secret
+docker compose -f compose.development.yaml run --rm house-bills python manage.py backup_bills /state/backups/example-001 --config /state/development/.development-secret
 ```
 
 That includes only its generated secret and stays on the development volume.
@@ -69,7 +69,7 @@ establish Windows permissions.
 ## Restore into a clean instance
 
 ```sh
-docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm app python manage.py restore_bills /backups/example-001 /restores/example-001
+docker compose -f compose.yaml -f private/recovery.compose.yaml run --rm house-bills python manage.py restore_bills /backups/example-001 /restores/example-001
 ```
 
 The destination must not exist and must be outside the running instance and
@@ -88,9 +88,9 @@ reviewed environment. Use distinct proxy routing and
 `HOUSE_BILLS_MIGRATE_ON_START=false` for its first startup:
 
 ```sh
-docker compose run --rm app python manage.py migrate --check
-docker compose run --rm app python manage.py check --deploy --database default
-docker compose up -d app
+docker compose run --rm house-bills python manage.py migrate --check
+docker compose run --rm house-bills python manage.py check --deploy --database default
+docker compose up -d house-bills
 ```
 
 Sign in and check configuration, totals, signed consumption, correction history,
@@ -128,7 +128,7 @@ Use **Retry storage** for an existing document. To recover all complete receipts
 journal entries, including uploads interrupted before their database row existed:
 
 ```sh
-docker compose run --rm app python manage.py recover_documents
+docker compose run --rm house-bills python manage.py recover_documents
 ```
 
 For development replace `docker compose` with

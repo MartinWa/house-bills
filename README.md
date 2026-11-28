@@ -24,8 +24,8 @@ Use Linux containers with a running Docker daemon, including when editing on
 Windows. From a checkout:
 
 ```sh
-docker compose -f compose.development.yaml up --build -d app
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
+docker compose -f compose.development.yaml up --build -d house-bills
+docker compose -f compose.development.yaml exec house-bills python manage.py createsuperuser
 ```
 
 Open <http://localhost:8001/> and follow [getting started](docs/getting-started.md).

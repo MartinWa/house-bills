@@ -61,19 +61,19 @@ def test_unsafe_linked_sqlite_is_reported_and_rejected(monkeypatch, tmp_path):
     assert not (tmp_path / "unsafe.sqlite3").exists()
 
 
-def test_proxy_trust_is_explicit_and_accepts_forwarded_scheme_and_address(monkeypatch):
-    monkeypatch.delenv("HOUSE_BILLS_TRUST_PROXY", raising=False)
+def test_proxy_trust_names_the_proxy_and_accepts_forwarded_scheme_and_address(monkeypatch):
+    monkeypatch.delenv("HOUSE_BILLS_TRUSTED_PROXY", raising=False)
     options = server.server_options()
     assert options["threads"] == 2
     assert options["clear_untrusted_proxy_headers"] is True
     assert "trusted_proxy" not in options
-    monkeypatch.setenv("HOUSE_BILLS_TRUST_PROXY", "true")
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "*")
     options = server.server_options()
     assert options["trusted_proxy"] == "*"
     assert options["trusted_proxy_headers"] == {"x-forwarded-for", "x-forwarded-proto"}
-    monkeypatch.setenv("HOUSE_BILLS_TRUST_PROXY", "invalid")
-    with pytest.raises(ImproperlyConfigured):
-        server.server_options()
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "172.20.0.4")
+    options = server.server_options()
+    assert options["trusted_proxy"] == "172.20.0.4"
 
 
 @pytest.mark.parametrize("upload_limit", [64 * 1024, 20 * 1024 * 1024])
@@ -125,7 +125,6 @@ def test_startup_migration_lock_timeout_prevents_serving(monkeypatch, tmp_path, 
         ("HOUSE_BILLS_DATA_DIR", "", "absolute, private host-local"),
         ("HOUSE_BILLS_DATA_DIR", "relative", "absolute, private host-local"),
         ("HOUSE_BILLS_CSRF_TRUSTED_ORIGINS", "http://bills.invalid", "exact HTTPS"),
-        ("HOUSE_BILLS_TRUST_PROXY", "invalid", "must be true or false"),
     ],
 )
 def test_production_refuses_invalid_installation_configuration(
@@ -137,7 +136,7 @@ def test_production_refuses_invalid_installation_configuration(
     monkeypatch.setenv("HOUSE_BILLS_ALLOWED_HOSTS", "bills.invalid")
     monkeypatch.setenv("HOUSE_BILLS_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("HOUSE_BILLS_CSRF_TRUSTED_ORIGINS", "https://bills.invalid")
-    monkeypatch.setenv("HOUSE_BILLS_TRUST_PROXY", "false")
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "")
     monkeypatch.setenv(name, value)
     result = subprocess.run(
         [sys.executable, "-c", "import house_bills.settings.production"],
@@ -157,7 +156,7 @@ def production_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("HOUSE_BILLS_ALLOWED_HOSTS", "bills.invalid")
     monkeypatch.setenv("HOUSE_BILLS_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("HOUSE_BILLS_CSRF_TRUSTED_ORIGINS", "https://bills.invalid")
-    monkeypatch.setenv("HOUSE_BILLS_TRUST_PROXY", "false")
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "")
 
 
 def import_production_settings():
@@ -188,3 +187,21 @@ def test_production_reports_an_unreadable_secret_file(monkeypatch, tmp_path):
 
     assert result.returncode != 0
     assert "Read HOUSE_BILLS_SECRET_KEY_FILE" in result.stderr
+
+
+def test_production_trusts_the_forwarded_scheme_only_for_a_named_proxy(monkeypatch, tmp_path):
+    production_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("HOUSE_BILLS_SECRET_KEY", "synthetic-production-test-key-" * 3)
+    snippet = "import house_bills.settings.production as p; print(p.SECURE_PROXY_SSL_HEADER)"
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "172.20.0.4")
+    result = subprocess.run(
+        [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "('HTTP_X_FORWARDED_PROTO', 'https')"
+    monkeypatch.setenv("HOUSE_BILLS_TRUSTED_PROXY", "")
+    result = subprocess.run(
+        [sys.executable, "-c", snippet], capture_output=True, text=True, timeout=10
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "None"
