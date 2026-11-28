@@ -1,5 +1,7 @@
 # Security
 
+## Self-hosting
+
 House Bills is intended for a small, trusted, private self-hosted installation.
 Keep it behind private HTTPS access and an existing managed reverse proxy, with
 no published application port or router forwarding. Run a configured non-root

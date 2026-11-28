@@ -53,7 +53,8 @@ Parsing uses Decimal, rejects overprecision and never silently rounds an input. 
 meter-reading text can retain additional precision in evidence. Missing information stays
 unknown, not zero.
 
-Periods are start-inclusive/end-exclusive. Layout 01 uses reading boundaries directly;
+Periods follow the [start-inclusive/end-exclusive storage convention](data-model.md#records-and-precision).
+Layout 01 uses reading boundaries directly;
 layout 02's printed inclusive final day becomes the following date. Invoice dates,
 reading dates and service periods remain distinct. Layout 01 retains the printed overall
 service billing period. Layout 02 derives the covering period from its printed consumption

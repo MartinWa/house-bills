@@ -25,4 +25,5 @@ and re-parse affected documents.
 
 These files are examples, not a supported catalogue: a vendor whose printed structure
 differs needs its own parser, kept private if it encodes private labels. Tests in
-`tests/` hold every example to the documented contract.
+`tests/` hold every example to the documented contract. The loader, stable API,
+fingerprints and configuration hook are documented in [parser authoring](../../parser-authoring.md).

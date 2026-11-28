@@ -39,11 +39,11 @@ Use English identifiers, comments, and documentation. Follow existing convention
 
 Follow the [data model](docs/data-model.md): money uses signed integer minor units; quantities use signed integer thousandths. Route approved changes through review services; preserve immutable extraction evidence and review history. Keep PDF processing and filesystem operations outside database write transactions.
 
-Follow [parser maintenance](docs/parsing.md) and the [candidate contract](docs/parser-results.md). Layouts live as example plugins in `docs/examples/parsers/` and are installed from a directory, never compiled into the image; extraction must never approve records.
+Follow [parser authoring](docs/parser-authoring.md) and the [candidate contract](docs/parser-results.md). Layouts live as example plugins in `docs/examples/parsers/` and are installed from a directory, never compiled into the image; extraction must never approve records.
 
 ## Tests
 
-Add synthetic regressions for parser and operational changes. Generate PDFs through `tests/synthetic.py` or `tests/current_formats.py`. Run Chromium for interactive changes and releases, then the [disposable local production container probe](docs/deployment.md#disposable-production-probe).
+Add synthetic regressions for parser and operational changes. Generate PDFs through `tests/synthetic.py` or `tests/current_formats.py`. Run Chromium for interactive changes and releases, then the [disposable local production container probe](docs/development.md#disposable-production-probe).
 
 For PR reviews, tests do not need to be rerun locally because the CI pipeline already covers them. Review CI results for the current PR commit and report failing, pending, or missing checks.
 

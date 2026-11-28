@@ -1,79 +1,12 @@
-# Development and checks
+# Development
 
 Run application commands in the Linux development image, including on Windows. All
 three image targets link Python 3.14.10 to source-built, checksum-pinned SQLite 3.51.3
 and use the same locked application dependencies. The Windows interpreter is not the supported
 database runtime.
 
-## Local application
-
-From the repository root, with Docker running:
-
-```sh
-docker compose -f compose.development.yaml up --build -d app
-docker compose -f compose.development.yaml exec app python manage.py createsuperuser
-docker compose -f compose.development.yaml logs --tail=100 app
-```
-
-Open <http://localhost:8001/> and sign in. Set `HOUSE_BILLS_DEV_PORT` in the shell to
-change the loopback host port; the container listens on port 8000. The server applies
-migrations before starting Django's development reloader. Login and logout use Django's
-built-in authentication, with POST and CSRF protection for logout, and django-axes
-limits sign-in attempts: five wrong passwords for one username and connection address
-pair lock that pair for up to one hour, a success resets the count, and a blocked retry
-neither extends the lockout nor adds a row. Expiry is per row: each counted failure
-refreshes the timestamp of the row for that username, address and user agent, and its
-failures age out together one hour after the most recent counted failure, so a lockout
-can end before the hour. The address is the connection's peer address, which Waitress
-resolves from the trusted proxy's `X-Forwarded-For` when `HOUSE_BILLS_TRUST_PROXY` is
-enabled. A locked-out attempt gets a bare 429 Too Many Requests response instead of the
-styled login form. Only that lockout counter row is stored. `AXES_ENABLE_ACCESS_FAILURE_LOG`
-is `False` and `AXES_DISABLE_ACCESS_LOG` is `True`, so no per-event rows are written,
-while axes still logs every failure and successful sign-in at INFO to the container log
-through the `axes` logger. That covers axes records only: Django still stores login
-sessions and each account's last sign-in timestamp. Only staff accounts can use the
-admin, subject to model permissions.
-Configure houses under **Properties**,
-then vendors with their identification numbers, invoice formats and invoice property
-rules. **Administration** and **Sign out** are in the header's **User** menu.
-See [configuration and the data model](data-model.md). The domain app is
-`bills`. Sign-in opens **Invoices**, with property, service and invoice-date filters.
-Use **Upload invoice** on **Documents** to choose and upload a PDF directly. Documents
-defaults to **Needs attention**; use the status filter to select **All** or **Done**.
-Storage problems remain visible in the attention queue. Filters apply when changed;
-without JavaScript, use **Apply filters** and the visible PDF upload field.
-Choose **Review invoice** on document detail to check a proposal or enter an unsupported
-invoice manually. **Invoices** lists approved records; **Open document** leads to review
-and correction. See [review and correction](review.md),
-[deterministic parsing](parsing.md) and
-[uploads and private originals](ingestion.md).
-**Reports** shows approved service costs and billed consumption, with property/date
-filters and electricity source selection. See [approved reporting](reporting.md).
-**Missing invoices** checks combined vendor bills using dated shared billing
-schedules and their required property services. Configure services from
-**Properties**, assignments under **Service vendors**, and schedules from
-**Vendors**. Use **Not sent this month** once on a missing combined bill. Required
-allocations remain inspectable, including an after-review confirmation for a
-service that was not billed. Maintain the shared catalogue under **Subcategories**.
-See [configuration](data-model.md#property-services-and-vendor-history).
-For a vendor that always bills one house, set its optional **Default property**; see
-[configuration](data-model.md#configure-houses-and-vendors).
-
-The source checkout is mounted at `/app`. The `development-state` volume holds the
-Linux virtualenv, `/state/development/db.sqlite3`, the development secret, temporary
-files, test databases and tool caches. Image startup seeds or refreshes the volume's
-virtualenv under a lock when the image fingerprint changes. Do not run host-side `uv
-sync` against this volume. Tests use `/state/test-state/test.sqlite3`, independently
-of development data, and exercise file-backed WAL instead of SQLite's in-memory mode.
-
-Stop the containers while retaining development state:
-
-```sh
-docker compose -f compose.development.yaml down
-```
-
-An isolated Compose project (`-p house-bills-check`) creates a separate volume for a
-clean-start probe. Avoid deleting the normal volume when it contains work to retain.
+For the first-run local walkthrough — starting the development container, signing in
+and configuring a first bill — see [getting started](getting-started.md#local-application).
 
 ## Checks
 
@@ -123,7 +56,9 @@ identity conflicts, shared original publication, collision handling, interruptio
 recovery, concurrent intake and a coordinated database/original snapshot. Parsing
 tests cover issuer recognition, version coexistence, unsupported/ambiguous structures,
 partial fields, invalid units/totals, property routing, initial processing concurrency
-and re-parsing that preserves approved corrections.
+and re-parsing that preserves approved corrections. Writing and installing parsers is
+documented in [parser authoring](parser-authoring.md), which also covers the
+[parser result contract](parser-results.md).
 Review tests exercise supported and manual approval through HTTP, signed money and
 consumption, explicit row removal, validation feedback, identity conflicts, immutable
 evidence, stale extraction/review forms and competing saves, including first manual
@@ -192,6 +127,193 @@ The [contributor agreement](../CONTRIBUTING.md#contributor-agreement) is enforce
 GitHub app rather than a workflow, so it is not part of `ci.yml`; add its status check to
 the `Protect main` ruleset when the app is installed.
 
+## Persistence services
+
+`record_extraction()` appends a private proposal with page evidence and parser metadata.
+Every successful extraction remains in review; errors can retain partial candidates.
+Production parsing also records proposed vendor/property assignments and full
+readable page evidence. Unknown, ambiguous and unreadable sources remain visible
+review items even when their extraction attempt failed.
+Re-parsing never updates approved allocations or usage.
+
+`resolve_section_property()` checks saved mappings for each billing section and returns
+its house, the vendor's default property when nothing matches, an unknown assignment
+when no default is configured, or a validation error for conflicting keys.
+
+`approve_review()` is the explicit review persistence boundary.
+It requires an active authenticated reviewer and the expected review revision. It
+validates the proposed headers and allocations, replaces normalized rows atomically,
+records a snapshot and increments the revision. A stale request, conflicting approved
+identity, invalid unit, unknown property or financial mismatch rolls back the entire
+change, preserving previous approvals. A different amount due requires explicit
+confirmation and is retained separately from invoice total. Manual proposals, and
+manual documents without an extraction attempt, can be approved without a supported
+parser.
+
+The web workflow uses `approve_document_review()` to check the observed extraction
+revision and invoice identity before calling `approve_review()` in the same short
+transaction. A first manual invoice is created and approved atomically. Competing
+submissions cannot create another bill for the same original. Signed form context
+binds the document, target invoice, observed revisions and immutable source evidence.
+Opening a review page or adding a form row does not write billing records.
+
+One document retains at most one invoice. This invariant was confirmed by the owner on
+2026-11-18 and is enforced through a uniqueness migration: vendors send one
+invoice per PDF and a bundled mailing arrives as separate PDFs, so a combined PDF is
+split before upload rather than modeled as multiple invoices. The migration aborts
+without changing records if installation data still contains duplicates. Re-parsing
+can propose a different reference/vendor/type for that invoice, while its approved
+identity and values remain unchanged until accepted. Unchanged row evidence is
+retained; manual/changed values carry an explicit manual-review marker, the selected
+source page and an unlocated zero bounding box. Extraction attempts and earlier approved
+snapshots retain original evidence.
+
+Document review retrieves the document's single invoice directly; no invoice ranking
+remains. A single invoice can still allocate several properties, and `shared` folders
+and multi-property publication are unaffected by the invariant.
+
+Approval checks each allocation's net plus VAT against its gross total, then allocation
+totals and rounding against the header. Explicit demand and waste fraction splits follow
+the [parser convention](parsing.md#configuration-and-versions). Usage must match the
+allocation category. Electricity consumption uses kWh;
+the Effektavgift subcategory (`electricity_demand`) uses billed kW. Water uses m³ and Waste
+uses kg; Other can retain kWh, m³ or kg. Billed power remains separate from additive consumption.
+Repeated usage for the same section/period/basis is prohibited; overlapping electricity
+consumption periods with the same property, source service and basis require review.
+Usage reversals and replacements retain their separate bases;
+[approved reporting](reporting.md#consumption-and-electricity-selection) selects canonical
+electricity without changing approved values.
+
+Model saves perform validation and reject direct edits to approved allocations and
+audit history. Row constraints protect low-level writes, but cross-row reconciliation
+and revision history depend on the review service. Application code must use this
+service for approved changes rather than bulk updates. PDF processing and filesystem
+operations stay outside its short IMMEDIATE database transaction.
+After approval commits, original publication runs under the shared storage lock;
+failed moves preserve approved values and a recoverable publication journal.
+See [uploads and private originals](ingestion.md).
+
+Explicit whole-document deletion removes its invoices, allocations, usage, review
+revisions and extraction attempts together. The delete form binds the observed invoice
+and extraction revisions, and file cleanup resumes from a private deletion receipt.
+The removed document's checksum no longer prevents a fresh upload of the same PDF.
+
+Public tests use invented data. Candidate text, identifiers, source paths and approval
+snapshots are private database content. Authenticated screens expose reviewed values
+and private source PDFs; raw candidate JSON and approval snapshots have no export route.
+
+## Ledger backfill
+
+A bulk backfill of ledger rows uses the same manual-entry service through
+`import_ledger_invoices`. Keep source files, exported inputs, plans and repair
+artifacts with the private ledger data, outside version control. The command is a
+dry run unless `--commit` is supplied; `--export` writes a self-contained input.
+Reviewed rows may supply integer `amount_due_minor` independently of the invoice
+total, including a known zero. This value survives export/replay and is explicitly
+confirmed through normal approval. An unknown supplied amount remains invalid;
+incomplete historical records must keep their unknowns in staging.
+Inputs and exports with explicit payable amounts use `house-bills-manual-import-input`;
+the older `house-bills-ledger-import-input` format remains supported for legacy rows.
+
+Dates default to invoice dates and billing periods default to the vendor's median
+invoice-to-period offset. For a payment-dated vendor, explicitly select
+`--date-semantics VENDOR=payment`; `VENDOR` can be the ledger name or resolved slug.
+Offset mode derives the invoice date using the median invoice-to-due interval
+from that vendor's approved original invoices. It fails when no such interval is
+available, unless the input supplies `payment_offset_days` (an integer from 1 to
+90). For payment-dated vendors, manual entries do not contribute to either
+sample. The default invoice-date mode retains its existing period sampling,
+which can include approved manual entries.
+
+When a vendor's approved originals consistently bill single calendar months,
+offset mode snaps an inferred monthly period to the nearest month boundary and
+sets its end to the next month. Multi-month lengths, mid-month or mixed cycles,
+and vendors without original samples retain day arithmetic. Corrected offsets
+and lengths are pinned in plans and exports, so replay needs no original samples.
+
+Both payment-date modes normalize payments on or after day 25 to a due-date
+estimate on the first of the next month; earlier payments use the payment date
+as the estimate. This is a fixed final-week heuristic for vendors usually paid
+near the start of their due month. It cannot distinguish early and late payments
+or describe every vendor's due convention; use payment semantics only for a
+reviewed ledger convention that fits it. Offset mode subtracts its pinned or
+observed interval from this estimate. The estimate appears in the plan and
+review note and does not populate the invoice's `due_date`.
+
+Use `--period-mode VENDOR=calendar` for a vendor that invoices the previous
+calendar month. For payment dates, the due month is the payment month, advanced
+one month when payment falls on or after day 25. The invoice month is the month
+before the due month, and the billed period is the calendar month before the
+invoice month. The first day anchors the derived invoice date; the actual issue
+day is unknown. For invoice-dated rows, calendar mode retains the supplied invoice
+date and bills the previous calendar month. Explicit allocation periods are
+always retained; calendar mode takes precedence over `--period` day offsets.
+
+Both options are repeatable and override the row's `date_semantics` and
+`period_mode` fields. The defaults preserve existing inputs. Exported inputs pin
+these choices and any observed payment and period offsets, so repeats need only
+the exported file and reviewer. Calendar exports leave `offset_days` and
+`length_days` unset so a later switch to offset mode uses a supplied `--period`
+or fresh samples. The plan and console show the resolved choices
+per vendor. Review notes label payment dates and derived invoice dates and
+periods. Payment dates remain in the note and exported input; `due_date` stays
+unknown unless explicitly supplied. Overall amounts remain unchanged, while
+cost reporting and coverage move to the derived invoice month. Repairing already
+approved rows requires separate, audited review revisions.
+
+## Disposable production probe
+
+This invokes the same production checks as CI. The temporary data disappears when
+the container exits; no installation configuration or real invoice data is used.
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /data:mode=1777 --tmpfs /tmp --mount type=bind,source="$(pwd)/docs/examples/parsers",target=/parsers,readonly --env HOUSE_BILLS_PARSER_PLUGINS=/parsers --env HOUSE_BILLS_SECRET_KEY=synthetic-container-check-key-never-for-runtime-000000000000000000 --env HOUSE_BILLS_ALLOWED_HOSTS=ci.invalid house-bills:local python -m tools.check_production
+```
+
+The probe requires an installed parser directory: a parsed synthetic upload is part of
+what it verifies, and the image ships none.
+
+Mount a secret file and set `HOUSE_BILLS_SECRET_KEY_FILE` instead of
+`HOUSE_BILLS_SECRET_KEY` to probe that path. The recovery configuration inside the probe
+records the effective settings either way.
+
+The probe verifies parsed/manual upload and review, correction history, reporting, duplicates,
+private source access, migration guards and static/HTTPS behavior. It also checks parser
+directory path policy, load status, fingerprints, the host implementation digest the
+corrections require and the read-only mount, that
+`parsers --check` rejects a configured vendor format with no installed parser even for an
+empty or missing directory, and that a single-file parser loads when mounted. The strict
+`docker run` check and the Chromium job mount the same reviewed directory read-only,
+because neither build context contains parser code. CI also copies
+`docs/examples/parsers/` into an operator-owned directory and runs the probe through
+`compose.parser-plugins.yaml`, so the override, effective non-root UID, read-only mount,
+denied writes and storage-path rejection are exercised together. It creates
+a checksum-verified backup, restores all database rows and originals into a new directory,
+then starts that instance with migrations disabled and checks authenticated HTTP reports
+and original downloads. This establishes local image behavior, not NAS deployment.
+
+## Grafana verification
+
+Build the development and browser images, then run the disposable integration:
+
+```sh
+python -m tools.check_api_grafana
+```
+
+The driver keeps disposable API tokens in memory and passes only their SHA-256 digests
+to the API container; Grafana stores its reporting token in encrypted `secureJsonData`.
+It starts [isolated Compose services](../compose.api-check.yaml), seeds 1,101 invented
+approved invoices and checks Infinity backend totals, UTC endpoints, live
+approvals/corrections, the sequential client example, synthetic responses and visible
+bounds failures. It uses Grafana 13.2.4 and Infinity 4.1.6, then removes only that check
+project's containers and volume.
+
+`--overview <dashboard.json>` validates an external dashboard; an external driver can
+pass an `extra_check` callback to `tools.check_api_grafana.main`.
+`HOUSE_BILLS_CHECK_API_PORT` and `HOUSE_BILLS_CHECK_GRAFANA_PORT` override the default
+local ports 8002 and 3002. Installation Grafana provisioning and consumer-specific
+dashboards are separate work.
+
 ## Releases
 
 The release workflow accepts stable numeric `X.Y.Z` tags on main commits with a successful
@@ -225,7 +347,7 @@ because GitHub creates container packages private even for a public repository. 
 GitHub to set the visibility itself and otherwise fails with the one-time instruction to
 open the package settings and make it public; later releases inherit it.
 
-Use the [production probe](deployment.md#disposable-production-probe) for a local build.
+Use the [production probe](#disposable-production-probe) for a local build.
 In Linux with Docker, `bash tools/audit_image.sh house-bills:local` audits that image;
 an optional second argument selects the SPDX output path and a third scans one platform,
 for example `linux/arm64`. The script verifies its pinned Trivy download before use.

@@ -23,7 +23,7 @@ no real invoices are needed.
 
 ## Parser contributions
 
-Follow [parser maintenance](docs/parsing.md) and the
+Follow [parser authoring](docs/parser-authoring.md) and the
 [normalized result contract](docs/parser-results.md). Include:
 
 - A generic family ID, layout version and implementation revision.
@@ -39,14 +39,14 @@ structures rather than vendor names, filenames or invoice dates. Preserve useful
 fields and evidence on failure; parsers never approve records. Parsers are installed
 plugin files, never compiled into the image; new formats and fixes belong in
 `docs/examples/parsers/` as reviewed examples (see
-[parser maintenance](docs/parsing.md#maintenance)).
+[parser maintenance](docs/parser-authoring.md#maintenance)).
 
 ## Checks
 
 Run the [development checks](docs/development.md#checks) in Linux containers.
 Parser and operational changes need relevant synthetic tests. Run the
 [Chromium suite](tests/browser/README.md) for interactive changes and release work,
-then the [production probe](docs/deployment.md#disposable-production-probe).
+then the [production probe](docs/development.md#disposable-production-probe).
 CI also checks locked exports, migration drift, workflows and dependencies.
 
 Keep `uv.lock` and hash-pinned requirement exports aligned with exact direct pins.

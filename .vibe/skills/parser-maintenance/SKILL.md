@@ -6,8 +6,9 @@ description: Load this skill when adding or fixing an invoice PDF parser, layout
 # Parser maintenance (house-bills)
 
 Follow the repository guidelines in `AGENTS.md` and the full contracts in
-[docs/parsing.md](../../docs/parsing.md) and
-[docs/parser-results.md](../../docs/parser-results.md). Load those docs before
+[docs/parser-authoring.md](../../../docs/parser-authoring.md),
+[docs/parser-results.md](../../../docs/parser-results.md) and the user-facing
+[docs/parsing.md](../../../docs/parsing.md). Load those docs before
 changing extraction code; the summary below is a routing aid, not a replacement.
 
 ## Hard rules
@@ -63,4 +64,4 @@ Example parser files under `docs/examples/parsers/`; the image ships no parser c
    inside the app container. Never re-parse broadly.
 5. For interactive changes and releases, run the Chromium checks
    (`docker compose -f compose.development.yaml run --rm browser python -m tools.run_browser`)
-   and the disposable production probe in `docs/deployment.md`.
+   and the disposable production probe in `docs/development.md`.

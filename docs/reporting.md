@@ -131,9 +131,10 @@ do not append their rows to a historical total using those changing IDs.
 - `invoice_time`, `period_start_time`, `period_end_time` and `approved_time` are
   integer Unix seconds. Date-only timestamps represent UTC midnight on that date;
   they are billing-date markers. `approved_time` represents the actual UTC approval.
-- Periods are start-inclusive and end-exclusive. Screens display the inclusive last
-  billed day. Consumption time series should retain both endpoints; a start marker
-  does not turn a billed interval into an instantaneous measurement.
+- Periods are [start-inclusive and end-exclusive](data-model.md#records-and-precision).
+  Screens display the inclusive last billed day. Consumption time series should retain
+  both endpoints; a start marker does not turn a billed interval into an
+  instantaneous measurement.
 
 ### Waste costs and reported weights
 
@@ -199,12 +200,9 @@ counted as exclusions beside the affected property. Explicit zero values still c
 kW is not additive consumption and is excluded from electricity source selection,
 kWh totals and consumption warnings.
 
-To preview a split for already approved Layout 01 invoices using their retained
-source evidence, run `python manage.py split_electricity_demand --property 1`.
-Apply with `--apply --reviewer 1`, using the actual property and staff reviewer IDs;
-omit `--property` to include all properties. Each correction records a new approval
-revision and preserves headers, totals, kWh, other approved corrections and earlier
-snapshots. Allocations without matching evidence or with changed network totals stay unchanged.
+To separate printed Effektavgift demand charges on already approved Layout 01
+invoices, and for the `split_electricity_demand` / `split_waste_costs` commands, see
+[re-parsing and stale forms](review.md#re-parsing-and-stale-forms).
 
 Use raw usage for water and waste. Use `reporting_electricity_usage` for combined
 electricity consumption; summing raw supply and network readings would count the
@@ -254,7 +252,8 @@ Normal IMMEDIATE approval writes can proceed in WAL mode while the report keeps 
 previous complete snapshot. The next request sees the committed revision. The
 application creates no separate reporting database and needs no refresh status.
 
-Manual invoices without originals are included in costs and in the source counts;
+[Manual invoices without an original](review.md#manual-invoices-without-an-original)
+are included in costs and in the source counts;
 the application determines them from `bills_document.source` while rendering, not from
 a reporting-view column. Synthetic checks cover exact totals, multiple readings, shared
 invoices, source fallbacks, gaps/overlaps, signed reversals and replacements, duplicate

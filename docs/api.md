@@ -1,4 +1,4 @@
-# HTTP API and automation
+# API
 
 The billing API is mounted at `/api/v1/`. It uses the same validated models,
 approval services, original storage and accounting projections as the HTML application.
@@ -375,27 +375,8 @@ SQLite database, mount persistent storage at `/var/lib/grafana`; see
 Save the reporting token in the datasource once. It remains usable after either
 container is replaced when both applications retain their state.
 
-### Grafana verification
-
-Build the development and browser images, then run the disposable integration:
-
-```sh
-python -m tools.check_api_grafana
-```
-
-The driver keeps disposable API tokens in memory and passes only their SHA-256 digests
-to the API container; Grafana stores its reporting token in encrypted `secureJsonData`.
-It starts [isolated Compose services](../compose.api-check.yaml), seeds 1,101 invented
-approved invoices and checks Infinity backend totals, UTC endpoints, live
-approvals/corrections, the sequential client example, synthetic responses and visible
-bounds failures. It uses Grafana 13.2.4 and Infinity 4.1.6, then removes only that check
-project's containers and volume.
-
-`--overview <dashboard.json>` validates an external dashboard; an external driver can
-pass an `extra_check` callback to `tools.check_api_grafana.main`.
-`HOUSE_BILLS_CHECK_API_PORT` and `HOUSE_BILLS_CHECK_GRAFANA_PORT` override the default
-local ports 8002 and 3002. Installation Grafana provisioning and consumer-specific
-dashboards are separate work.
+For the disposable integration check of a dashboard against the live API, see
+[Grafana verification](development.md#grafana-verification) in the development guide.
 
 The [coverage, review and invoice-list contract](api/reporting-contract.md) describes
 those projections and consumer handoff. The
@@ -412,5 +393,5 @@ responses add `analytics_version: 1`. Cost/consumption aggregates can select
 `representation=compact`, omit legacy totals, and request quality metadata;
 costs/summary can omit waste supplements. Defaults retain existing response shapes.
 Explicit `year=2024&years=3` windows work independently of the current date.
-Validate the documented dashboard with the [Grafana verification](#grafana-verification)
-above.
+Validate the documented dashboard with the [Grafana verification](development.md#grafana-verification)
+check.
