@@ -489,3 +489,51 @@ def test_explain_reports_an_unreadable_file_as_unreadable(settings, tmp_path):
         target.chmod(0o600)
     assert isinstance(error, CommandError)
     assert rows(output, "rejected\t") == ["rejected\tunreadable"]
+
+
+OPTIONAL_LAYOUT = """\"\"\"Synthetic layout tolerating a broken optional sibling.\"\"\"
+
+from bills.parsing import api
+
+API_VERSION = 1
+FAMILY = "plugin_optional"
+VERSION = "v1"
+REVISION = "1"
+
+
+def matches(pages):
+    try:
+        from .optional_helper import VALUE
+    except ImportError:
+        return any(
+            "Synthetic plugin invoice" in api.text(line) for page in pages for line in page
+        )
+    return VALUE
+
+
+def parse(pages, *, candidate=None):
+    return candidate
+"""
+
+
+def test_explain_keeps_the_code_when_the_requested_file_is_rejected(settings, tmp_path):
+    source = plugin_source().replace("API_VERSION = 1", "API_VERSION = 2")
+    install(settings, tmp_path, source)
+    output, error = run("parser_explain", "synthetic_plugin.py")
+    assert isinstance(error, CommandError)
+    assert rows(output, "rejected\t") == ["rejected\tapi_version_mismatch"]
+    registry.reset()
+    rejected = [(item.filename, item.code) for item in registry.status().errors]
+    assert ("synthetic_plugin.py", "api_version_mismatch") in rejected
+
+
+def test_explain_loads_a_layout_that_tolerates_a_broken_optional_sibling(settings, tmp_path):
+    directory = install(settings, tmp_path, OPTIONAL_LAYOUT, name="optional_plugin.py")
+    (directory / "optional_helper.py").write_text("def broken(:\n", encoding="utf-8")
+    output, error = run("parser_explain", "optional_plugin.py")
+    assert error is None
+    assert rows(output, "loaded\t") == ["loaded\tplugin_optional\tv1\t1"]
+    registry.reset()
+    assert registry.installed("plugin_optional", "v1") is not None
+    rejected = [(item.filename, item.code) for item in registry.status().errors]
+    assert ("optional_helper.py", "import_failed") in rejected

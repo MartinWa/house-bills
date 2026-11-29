@@ -161,6 +161,11 @@ def _diagnostic_matches(pages):
         registry.take_failures()
 
 
+def _dropped(pending, name):
+    """Record and drop a sibling the loader would reject, so importers may tolerate it."""
+    del pending[name]
+
+
 def _clear_diagnosis():
     """Drop every module this diagnosis registered, so a later run sees no leftover sibling."""
     for name in [name for name in sys.modules if name.split(".")[0] == DIAGNOSIS_NAMESPACE]:
@@ -288,6 +293,7 @@ def _diagnosed(directory, stem, source):
     while pending:
         progress = False
         for name in sorted(pending):
+            requested = name == stem
             module = types.ModuleType(f"{DIAGNOSIS_NAMESPACE}.{name}")
             module.__file__ = os.path.join(directory, f"{name}.py")
             module.__package__ = DIAGNOSIS_NAMESPACE
@@ -298,22 +304,33 @@ def _diagnosed(directory, stem, source):
                 sys.modules.pop(module.__name__, None)
                 if _waits_on_sibling(exc) or DIAGNOSIS_NAMESPACE in str(exc):
                     continue
-                raise LoadRaised(traceback.format_exc()) from None
+                if requested:
+                    raise LoadRaised(traceback.format_exc()) from None
+                _dropped(pending, name)
+                progress = True
+                continue
             except Exception:
                 sys.modules.pop(module.__name__, None)
-                raise LoadRaised(traceback.format_exc()) from None
+                if requested:
+                    raise LoadRaised(traceback.format_exc()) from None
+                # Discovery records a broken sibling and keeps loading the rest, so a
+                # layout that tolerates a failed optional import must still load here.
+                _dropped(pending, name)
+                progress = True
+                continue
             if not name.startswith("_"):
                 try:
                     _metadata(module)
                 except PluginRejected:
                     # The loader rejects a sibling with invalid metadata too, and every
                     # module importing it then fails; exposing it first would report a
-                    # layout as loaded that discovery refuses.
+                    # layout as loaded that discovery refuses. The requested file keeps
+                    # its own code, which is the one discovery reports for that file.
                     sys.modules.pop(module.__name__, None)
-                    del pending[name]
+                    _dropped(pending, name)
                     progress = True
-                    if name == stem:
-                        raise PluginRejected("import_failed") from None
+                    if requested:
+                        raise
                     continue
             setattr(namespace, name, module)
             target = module if name == stem else target
