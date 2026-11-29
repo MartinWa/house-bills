@@ -14,7 +14,13 @@ Build the development target before running the same application checks as CI:
 
 The development Compose service installs `docs/examples/parsers` as its parser directory,
 so a local upload parses without extra setup. The image targets themselves contain no
-parser code.
+parser code. For authoring, point the same service at a git-ignored directory, because the
+tracked examples directory is linted and copied by CI:
+
+```sh
+# Development only: authoring parsers happens outside the tracked examples.
+# HOUSE_BILLS_DEV_PARSER_PLUGINS=/app/private/parsers
+```
 
 ```sh
 docker compose -f compose.development.yaml build house-bills
@@ -58,7 +64,8 @@ tests cover issuer recognition, version coexistence, unsupported/ambiguous struc
 partial fields, invalid units/totals, property routing, initial processing concurrency
 and re-parsing that preserves approved corrections. Writing and installing parsers is
 documented in [parser authoring](parser-authoring.md), which also covers the
-[parser result contract](parser-results.md).
+[parser result contract](parser-results.md) and the two commands that test a parser
+locally, `manage.py parser_try` and `manage.py parser_explain`.
 Review tests exercise supported and manual approval through HTTP, signed money and
 consumption, explicit row removal, validation feedback, identity conflicts, immutable
 evidence, stale extraction/review forms and competing saves, including first manual

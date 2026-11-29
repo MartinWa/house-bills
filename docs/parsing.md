@@ -128,7 +128,9 @@ dated billed readings. Multiple readings retain consecutive periods, and their t
 must agree with the billed kWh. Incomplete or ambiguous readings are identified as
 consumption warnings. Overlapping usage for the same property/source needs review.
 See [parser authoring](parser-authoring.md) for the parser result contract and quantity
-and tax conventions.
+and tax conventions. `manage.py parser_try` and `manage.py parser_explain` test a parser
+locally against a stored original without an upload or a restart; see
+[the local loop](parser-authoring.md#the-local-loop).
 
 Every attempt leaves the document in **Needs review**. Unknown or unreadable sources,
 ambiguous routing and unexpected parser errors also record failed attempts with safe

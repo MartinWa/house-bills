@@ -175,3 +175,14 @@ def test_parser_plugin_override_is_optional_read_only_and_never_creates_paths():
     assert 'user: "${PUID:?Set a non-root PUID}:${PGID:?Set PGID}"' in base
     assert "read_only: true" in base and "no-new-privileges:true" in base
     assert "HOUSE_BILLS_PARSER_PLUGINS=/parsers" in example
+
+
+def test_development_parser_override_never_reaches_the_browser_checks():
+    text = read("compose.development.yaml")
+    application, browser = text.split("  browser:", 1)
+    assert (
+        "HOUSE_BILLS_PARSER_PLUGINS: ${HOUSE_BILLS_DEV_PARSER_PLUGINS:-/app/docs/examples/parsers}"
+        in application
+    )
+    assert "HOUSE_BILLS_PARSER_PLUGINS: /app/docs/examples/parsers" in browser
+    assert "HOUSE_BILLS_DEV_PARSER_PLUGINS" not in browser
