@@ -4,12 +4,15 @@ import math
 import re
 from datetime import date, timedelta
 
+from django.urls import reverse
+
 from . import parser_codes, parser_profiles
 from . import parser_health as parser_health_state
 from .categories import CATEGORY_LABELS, subcategory_label
-from .models import Property, Service, Usage, Vendor
+from .models import Property, Service, Usage, Vendor, VendorIssuerIdentifier
 from .parsing import registry
 from .parsing.compatibility import cost_totals_candidate
+from .parsing.plugins import safe_filename
 
 PROFILE_REASONS = {
     parser_profiles.NOT_INSTALLED: "This invoice format is not installed.",
@@ -22,6 +25,11 @@ PROFILE_MATCHES = "Matches the installed parser."
 PROFILE_NOT_RECORDED = "Parser metadata was not recorded; re-parse to record it."
 PROFILE_NOT_ROUTED = "No installed parser matched at extraction time."
 PROFILE_REFRESH = "Re-parse to refresh this proposal."
+
+STATE_CURRENT = "Current"
+STATE_STALE = "Stale"
+STATE_NOT_RECORDED = "Not recorded"
+STATE_NOT_ROUTED = "Not routed"
 
 
 def extraction_source(attempt):
@@ -39,6 +47,28 @@ def extraction_source(attempt):
     else:
         reason, mismatch = PROFILE_NOT_ROUTED, False
     return {**summary, "reason": reason, "mismatch": mismatch}
+
+
+def parser_state(attempt):
+    """One short parser-state cell for a document row, or None without an attempt."""
+    summary = extraction_source(attempt)
+    if summary is None:
+        return None
+    state = summary["state"]
+    if state == parser_profiles.MATCHES:
+        label = STATE_CURRENT
+    elif state in PROFILE_REASONS:
+        label = STATE_STALE
+    elif state == parser_profiles.NOT_RECORDED:
+        label = STATE_NOT_RECORDED
+    else:
+        label = STATE_NOT_ROUTED
+    return {
+        "state": state,
+        "label": label,
+        "stale": state in PROFILE_REASONS,
+        "title": summary["reason"],
+    }
 
 
 MAX_EVIDENCE_ROWS = 100
@@ -126,6 +156,235 @@ def stored_evidence(attempt):
     return {"rows": rows, "shown": len(rows), "total": len(evidence)}
 
 
+MAX_ROUTING_ROWS = 20
+MAX_ROUTING_FAMILIES = 12
+MAX_ROUTING_IDENTIFIERS = 8
+MAX_IDENTIFIER_VALUE = 60
+
+
+def _routing_identity(value):
+    """One recorded parser identity as a display row, or empty for a malformed one."""
+    if not isinstance(value, dict):
+        return {}
+    filename = value.get("filename")
+    return {
+        "family": parser_profiles.bounded(value.get("family"), parser_profiles.MAX_FAMILY),
+        "version": parser_profiles.bounded(value.get("version"), parser_profiles.MAX_VERSION),
+        "revision": parser_profiles.bounded(value.get("revision"), parser_profiles.MAX_REVISION),
+        "filename": safe_filename(filename) if filename else "",
+    }
+
+
+def _routing_matches(value, selected):
+    """Recorded matches, each marked with whether it is the parser that was selected."""
+    rows = []
+    for entry in value[:MAX_ROUTING_ROWS] if isinstance(value, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        same = isinstance(selected, dict) and all(
+            entry.get(key) == selected.get(key) and entry.get(key) is not None
+            for key in ("family", "version", "revision")
+        )
+        rows.append({**_routing_identity(entry), "selected": same})
+    return rows
+
+
+def _routing_families(value):
+    if not isinstance(value, list):
+        return []
+    return [
+        parser_profiles.bounded(family, parser_profiles.MAX_FAMILY)
+        for family in value[:MAX_ROUTING_FAMILIES]
+        if isinstance(family, str)
+    ]
+
+
+def _routing_identifiers(value):
+    if not isinstance(value, list):
+        return []
+    return [
+        {
+            "kind": parser_profiles.bounded(entry.get("kind"), parser_profiles.MAX_CODE),
+            "value": parser_profiles.bounded(entry.get("value"), MAX_IDENTIFIER_VALUE),
+        }
+        for entry in value[:MAX_ROUTING_IDENTIFIERS]
+        if isinstance(entry, dict)
+    ]
+
+
+def _routing_failures(value):
+    rows = []
+    for entry in value[:MAX_ROUTING_ROWS] if isinstance(value, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        code = parser_profiles.bounded(entry.get("code"), parser_profiles.MAX_CODE)
+        rows.append(
+            {
+                **_routing_identity(entry.get("parser")),
+                "stage": parser_profiles.bounded(entry.get("stage"), parser_profiles.MAX_CODE),
+                "code": code,
+                "cause": parser_codes.cause(code),
+                "fix": parser_codes.fix(code),
+            }
+        )
+    return rows
+
+
+def _routing_plugin_errors(value):
+    rows = []
+    for entry in value[:MAX_ROUTING_ROWS] if isinstance(value, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        filename = entry.get("filename")
+        code = parser_profiles.bounded(entry.get("code"), parser_profiles.MAX_CODE)
+        rows.append(
+            {
+                "filename": safe_filename(filename) if filename else "",
+                "code": code,
+                "cause": parser_codes.cause(code),
+                "fix": parser_codes.fix(code),
+            }
+        )
+    return rows
+
+
+def _recorded_identifiers(value):
+    """Every (kind, value) pair the attempt recorded, not just the ones the panel shows.
+
+    Recognition writes one entry per labelled cover field, so the recorded set is the
+    whole evidence. Matching only the displayed entries would let a ninth identifier hide
+    the vendor that actually carries it and offer to create a second one.
+    """
+    if not isinstance(value, list):
+        return set()
+    return {
+        (entry["kind"], entry["value"])
+        for entry in value
+        if isinstance(entry, dict)
+        and isinstance(entry.get("kind"), str)
+        and isinstance(entry.get("value"), str)
+        and entry["kind"]
+        and entry["value"]
+    }
+
+
+def _identifier_vendors(pairs):
+    """The vendors whose identifiers match today, as an aid beside the recorded outcome.
+
+    The panel reports what the attempt recorded: no vendor was recognized. What those
+    identifiers map to now is a different question, and asking it of the attempt would
+    claim history the attempt does not carry. A conflict resolved after the fact must not
+    resurrect a "create the vendor" link for a vendor that already exists.
+
+    Pairs are matched exactly: recognition looks an identifier up by kind *and* value, so
+    a VAT number stored under the organization kind must not count as a match here either.
+    """
+    values = {value for _, value in pairs}
+    if not values:
+        return []
+    vendors = {}
+    rows = VendorIssuerIdentifier.objects.filter(value__in=values).select_related("vendor")
+    for row in rows:
+        if (row.kind, row.value) in pairs:
+            vendors[row.vendor_id] = row.vendor
+    return [
+        {"name": vendor.name, "url": reverse("admin:bills_vendor_change", args=[vendor.pk])}
+        for vendor in sorted(vendors.values(), key=lambda vendor: (vendor.name, vendor.pk))
+    ]
+
+
+def recorded_routing(attempt):
+    """What the attempt recorded about routing, bounded, for the staff-only panel.
+
+    This describes the families the application considered for that attempt and never a
+    live run: the registry is a per-process cache, so a page could only ever report the
+    loaded set, which is what the attempt already used. Caps are applied before rows are
+    formatted and totals are the recorded counts, because routing is per-attempt JSON.
+    """
+    if attempt is None:
+        return None
+    routing = parser_profiles.recorded_routing(attempt)[0]
+    if not routing:
+        return None
+    if "selected_parser" not in routing:
+        return {"legacy": True}
+    selected = routing.get("selected_parser")
+    recorded_vendor_id = routing.get("vendor_id")
+    recorded_vendor_id = recorded_vendor_id if type(recorded_vendor_id) is int else None
+    vendor = Vendor.objects.filter(pk=recorded_vendor_id).first()
+    matches = _routing_matches(routing.get("layout_matches"), selected)
+    considered = _routing_families(routing.get("families_considered"))
+    chosen = _routing_families(routing.get("families_selected"))
+    failures = _routing_failures(routing.get("failures"))
+    plugin_errors = _routing_plugin_errors(routing.get("plugin_errors"))
+    identifiers = _routing_identifiers(routing.get("issuer_identifiers"))
+    identifier_vendors = (
+        _identifier_vendors(_recorded_identifiers(routing.get("issuer_identifiers")))
+        if vendor is None
+        else []
+    )
+    families_recorded = {"families_considered", "families_selected"} <= routing.keys()
+    return {
+        "legacy": False,
+        "vendor": (
+            {"name": vendor.name, "url": reverse("admin:bills_vendor_change", args=[vendor.pk])}
+            if vendor
+            else None
+        ),
+        # The recorded id is history even when the vendor record has since been deleted.
+        "recorded_vendor_id": recorded_vendor_id,
+        "vendor_missing": recorded_vendor_id is not None and vendor is None,
+        "vendor_add_url": (
+            reverse("admin:bills_vendor_add") if vendor is None and not identifier_vendors else ""
+        ),
+        # Current mappings only: the attempt recorded that no vendor was recognized, and a
+        # conflict resolved since then must not be reported as if it never happened.
+        "identifier_vendors": identifier_vendors,
+        "identifiers": identifiers,
+        "identifiers_shown": len(identifiers),
+        "identifiers_total": (
+            len(routing["issuer_identifiers"])
+            if isinstance(routing.get("issuer_identifiers"), list)
+            else 0
+        ),
+        "families_recorded": families_recorded,
+        "families_considered": considered,
+        "families_considered_shown": len(considered),
+        "families_considered_total": (
+            len(routing["families_considered"])
+            if isinstance(routing.get("families_considered"), list)
+            else 0
+        ),
+        "families_selected": chosen,
+        "families_selected_shown": len(chosen),
+        "families_selected_total": (
+            len(routing["families_selected"])
+            if isinstance(routing.get("families_selected"), list)
+            else 0
+        ),
+        "no_format_selected": families_recorded and vendor is not None and not chosen,
+        "matches": matches,
+        "matches_shown": len(matches),
+        "matches_total": (
+            len(routing["layout_matches"]) if isinstance(routing.get("layout_matches"), list) else 0
+        ),
+        "failures": failures,
+        "failures_shown": len(failures),
+        "failures_total": len(routing["failures"])
+        if isinstance(routing.get("failures"), list)
+        else 0,
+        "plugin_errors": plugin_errors,
+        "plugin_errors_shown": len(plugin_errors),
+        "plugin_errors_total": (
+            len(routing["plugin_errors"]) if isinstance(routing.get("plugin_errors"), list) else 0
+        ),
+        "plugin_set_digest": parser_profiles.short_fingerprint(routing.get("plugin_set_digest")),
+        "host_implementation": parser_profiles.short_fingerprint(
+            routing.get("host_implementation")
+        ),
+    }
+
+
 def load_errors(errors):
     """Each recorded load error with the authored cause and fix from the loader's code table."""
     return [
@@ -171,6 +430,53 @@ def parser_health():
     else:
         message = ""
     return {**state, "rows": rows, "message": message, "visible": bool(message)}
+
+
+DIRECTORY_LABELS = {
+    parser_health_state.TRACKED: "tracked-example",
+    parser_health_state.OPERATOR: "operator directory",
+    parser_health_state.UNCONFIGURED: "unconfigured",
+}
+DIRECTORY_NOTES = {
+    parser_health_state.TRACKED: (
+        "This is the tracked example directory: a parser written here ends up in the "
+        "repository and in CI. Author in an ignored directory instead."
+    ),
+    parser_health_state.OPERATOR: (
+        "This directory is installed by the operator; it is not part of the repository."
+    ),
+    parser_health_state.UNCONFIGURED: "No parser directory is configured, so none is installed.",
+}
+
+
+def parser_directory():
+    """The parser directory's state, named without its path."""
+    state = parser_health_state.directory_label()
+    return {"state": state, "label": DIRECTORY_LABELS[state], "note": DIRECTORY_NOTES[state]}
+
+
+def parser_gate(health, missing):
+    """The `manage.py parsers --check` conditions, read from the loaded registry.
+
+    The command resets the registry first, and a page must not: that would change routing
+    under uploads in this worker. Every condition is therefore read from the cache the
+    worker already built, which is also the set it routes with.
+    """
+    problems = []
+    if not registry.host_implementation_digest():
+        problems.append(
+            "The host parser implementation sources are unreadable, so retained "
+            "corrections are refused."
+        )
+    if health["state"] == parser_health_state.ERRORS:
+        problems.append("The parser directory reported load errors.")
+    if missing:
+        families = ", ".join(row["family"] for row in missing)
+        problems.append(
+            "A configured vendor references an invoice format with no installed parser "
+            f"({families})."
+        )
+    return {"ok": not problems, "problems": problems}
 
 
 def scaled_value(value, scale, precision):

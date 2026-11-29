@@ -90,6 +90,9 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert((await page.locator("table.parser-errors").innerText()).includes("Run the file's own code to see the error"), "Parser page lost the authored fix for a code");
   await text("Every configured vendor format has an installed parser.");
   assert(!(await page.locator("main").innerText()).includes("/app/docs/examples/parsers"), "Parser page exposed a filesystem path");
+  await text("operator directory");
+  await text("The deployment gate would fail for this worker");
+  await text("The parser directory reported load errors.");
   await page.screenshot({ path: `${artifacts}/parsers-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 320, height: 844 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Parser page overflows on mobile");
@@ -370,6 +373,14 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert((await firstEvidence.nth(2).innerText()).trim().length > 0, "The first stored line has no text");
   await storedEvidence.locator("summary").press("Enter");
   assert(!await storedEvidence.evaluate(element => element.open), "Stored page evidence cannot be closed with the keyboard");
+  const recordedRouting = page.locator("details.recorded-routing");
+  assert(await recordedRouting.count() === 1, "Document does not show the recorded routing for staff");
+  assert(!await recordedRouting.evaluate(element => element.open), "Recorded routing is expanded by default");
+  await recordedRouting.locator("summary").click();
+  assert((await recordedRouting.innerText()).includes("Selected"), "Recorded routing does not mark the selected parser");
+  assert((await recordedRouting.innerText()).includes("layout_02"), "Recorded routing lost the matched format");
+  assert((await recordedRouting.innerText()).includes("Format selected on the vendor"), "Recorded routing lost the format selection");
+  assert((await recordedRouting.innerText()).includes("Recorded at extraction time"), "Recorded routing does not say when it was recorded");
   const evidenceUrl = page.url();
   await page.locator(".user-menu summary").click();
   await submit("Sign out");
@@ -379,6 +390,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await text("Status:");
   assert(await page.getByRole("link", { name: "Review invoice", exact: true }).count() === 1, "A non-staff user lost the review entry point");
   assert(await page.locator("details.stored-evidence").count() === 0, "Stored page evidence is visible to a non-staff user");
+  assert(await page.locator("details.recorded-routing").count() === 0, "Recorded routing is visible to a non-staff user");
   assert(await page.locator("details.extraction-source").count() === 1, "A non-staff user lost the extraction source");
   await page.locator(".user-menu summary").click();
   await submit("Sign out");
@@ -547,6 +559,29 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await page.setViewportSize({ width: 390, height: 844 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Documents overflow on mobile");
   await page.setViewportSize({ width: 1280, height: 900 });
+
+  // A retired parser revision invalidated one recorded attempt: the list states it, and
+  // re-parsing the selected row is what clears it without a terminal.
+  await page.goto(`${base}/documents/?parser=stale`);
+  assert((await page.locator("tbody").innerText()).includes("stale.pdf"), "The stale filter lost an invalidated document");
+  assert(!(await page.locator("tbody").innerText()).includes("section-warning.pdf"), "The stale filter listed a document that matches the installed parser");
+  const staleRow = page.locator("tbody tr", { hasText: "stale.pdf" });
+  assert((await staleRow.locator("td").last().innerText()).trim() === "Stale", "The parser column does not mark the invalidated attempt");
+  await staleRow.locator('input[name="documents"]').check();
+  await submit("Re-parse selected");
+  await text("stale.pdf: extraction");
+  await page.goto(`${base}/documents/?parser=stale`);
+  assert(!(await page.locator("tbody").innerText()).includes("stale.pdf"), "The stale marker did not clear after re-parsing");
+  await page.goto(`${base}/documents/?processing=review`);
+  const reparseRow = page.locator("tbody tr", { hasText: "stale.pdf" });
+  assert((await reparseRow.locator("td").last().innerText()).trim() === "Current", "A re-parsed document does not match the installed parser");
+  await reparseRow.getByRole("link").click();
+  const reparsedSource = page.locator("details.extraction-source");
+  await reparsedSource.locator("summary").click();
+  assert((await reparsedSource.innerText()).includes("Matches the installed parser."), "The re-parsed attempt does not match the installed parser");
+  const reparsedRouting = page.locator("details.recorded-routing");
+  await reparsedRouting.locator("summary").click();
+  assert((await reparsedRouting.innerText()).includes("Selected"), "The re-parsed attempt did not record a selected parser");
 
   await page.goto(warningSource.url);
   const allocationLabel = "Allocation 4 · Browser House One · Electricity network";
@@ -980,5 +1015,5 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await submit("Sign out");
   assert(new URL(page.url()).pathname === "/login/", "User-menu sign out did not return to sign in");
   assert(errors.length === 0, `Browser script errors: ${errors.join(", ")}`);
-  return "Configuration, upload, duplicates, validation, manual entry, approval, correction, stale saves, re-parsing, invoice folders, document deletion and re-upload, reporting sources/totals/filters, stored page evidence for staff only, mobile layout and private source checks passed.";
+  return "Configuration, upload, duplicates, validation, manual entry, approval, correction, stale saves, re-parsing, invoice folders, document deletion and re-upload, reporting sources/totals/filters, stored page evidence and recorded routing for staff only, the parser state column, the stale filter, bulk re-parse, mobile layout and private source checks passed.";
 }

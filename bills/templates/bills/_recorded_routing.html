@@ -1,0 +1,57 @@
+{% if user.is_staff and recorded_routing %}
+  <details class="recorded-routing">
+    <summary>Recorded routing</summary>
+    {% if recorded_routing.legacy %}
+      <p>This attempt predates recorded routing; re-parse the document to record the formats and parsers it considered.</p>
+    {% else %}
+      <p>Recorded at extraction time by the latest attempt. It describes the formats the application considered then, not every installed parser; <code>manage.py parser_try</code> answers what any installed parser would do now.</p>
+      <dl>
+        <dt>Vendor</dt>
+        <dd>{% if recorded_routing.vendor %}<a href="{{ recorded_routing.vendor.url }}">{{ recorded_routing.vendor.name }}</a>{% else %}{% if recorded_routing.vendor_missing %}Vendor {{ recorded_routing.recorded_vendor_id }} was recognized at extraction time, but its record has since been deleted.{% else %}No vendor was recognized at extraction time{% if recorded_routing.identifiers %}; the identifiers below were found{% endif %}.{% endif %}{% if recorded_routing.identifier_vendors %} Today these identifiers belong to {% for row in recorded_routing.identifier_vendors %}<a href="{{ row.url }}">{{ row.name }}</a>{% if not forloop.last %} and {% endif %}{% endfor %}. {% if recorded_routing.identifier_vendors|length > 1 %}Remove the duplicate mapping in Administration, then select the invoice format.{% else %}Select the invoice format on that vendor.{% endif %}{% elif recorded_routing.identifiers %} No vendor carries these identifiers today; <a href="{{ recorded_routing.vendor_add_url }}">create the vendor</a> from them.{% endif %}{% endif %}</dd>
+        {% if recorded_routing.identifiers %}
+          <dt>Issuer identifiers found</dt>
+          <dd>{% for row in recorded_routing.identifiers %}<code>{{ row.kind|default:"identifier" }}: {{ row.value }}</code> {% endfor %}{% if recorded_routing.identifiers_shown < recorded_routing.identifiers_total %}<br>Showing {{ recorded_routing.identifiers_shown }} of {{ recorded_routing.identifiers_total }} identifiers.{% endif %}</dd>
+        {% endif %}
+        <dt>Format selected on the vendor</dt>
+        <dd>{% if not recorded_routing.families_recorded %}Not recorded on this attempt; re-parse to record the formats considered.{% elif recorded_routing.no_format_selected %}<strong>No format selected on this vendor, so no parser was run.</strong> <a href="{{ recorded_routing.vendor.url }}">Select the invoice format on {{ recorded_routing.vendor.name }}</a>.{% else %}{% for family in recorded_routing.families_selected %}<code>{{ family }}</code> {% endfor %}{% if recorded_routing.families_selected_shown < recorded_routing.families_selected_total %}(showing {{ recorded_routing.families_selected_shown }} of {{ recorded_routing.families_selected_total }} selected){% endif %}{% endif %}</dd>
+        <dt>Formats considered</dt>
+        <dd>{% if not recorded_routing.families_recorded %}Not recorded on this attempt.{% elif recorded_routing.families_considered %}{% for family in recorded_routing.families_considered %}<code>{{ family }}</code> {% endfor %}{% if recorded_routing.families_considered_shown < recorded_routing.families_considered_total %}(showing {{ recorded_routing.families_considered_shown }} of {{ recorded_routing.families_considered_total }} considered){% endif %}{% else %}{% if recorded_routing.vendor %}No installed parser belongs to a format of this vendor.{% else %}No parser is installed.{% endif %}{% endif %}</dd>
+      </dl>
+      {% if recorded_routing.matches %}
+        <div class="table-scroll"><table class="routing-matches">
+          <thead><tr><th scope="col">Invoice format</th><th scope="col">Version</th><th scope="col">Revision</th><th scope="col">File</th><th scope="col">Outcome</th></tr></thead>
+          <tbody>{% for row in recorded_routing.matches %}
+            <tr><td>{{ row.family|default:"—" }}</td><td>{{ row.version|default:"—" }}</td><td>{{ row.revision|default:"—" }}</td><td><code>{{ row.filename|default:"—" }}</code></td><td>{% if row.selected %}<strong>Selected</strong>{% else %}Matched but not selected{% endif %}</td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+        {% if recorded_routing.matches_shown < recorded_routing.matches_total %}<p>Showing {{ recorded_routing.matches_shown }} of {{ recorded_routing.matches_total }} matches.</p>{% endif %}
+      {% elif not recorded_routing.no_format_selected %}
+        <p>No parser matched at extraction time.</p>
+      {% endif %}
+      {% if recorded_routing.failures %}
+        <p>Matchers that failed at extraction time:</p>
+        <div class="table-scroll"><table class="routing-failures">
+          <thead><tr><th scope="col">Parser</th><th scope="col">Stage</th><th scope="col">Cause</th><th scope="col">Fix</th></tr></thead>
+          <tbody>{% for row in recorded_routing.failures %}
+            <tr><td>{{ row.family|default:"—" }} / {{ row.version|default:"—" }} / {{ row.revision|default:"—" }}{% if row.filename %} · <code>{{ row.filename }}</code>{% endif %}</td><td>{{ row.stage }}: {{ row.code }}</td><td>{{ row.cause|default:"—" }}</td><td>{{ row.fix|default:"—" }}</td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+        {% if recorded_routing.failures_shown < recorded_routing.failures_total %}<p>Showing {{ recorded_routing.failures_shown }} of {{ recorded_routing.failures_total }} failures.</p>{% endif %}
+      {% endif %}
+      {% if recorded_routing.plugin_errors %}
+        <p>Parser directory errors recorded at extraction time:</p>
+        <div class="table-scroll"><table class="routing-errors">
+          <thead><tr><th scope="col">File</th><th scope="col">Cause</th><th scope="col">Fix</th></tr></thead>
+          <tbody>{% for row in recorded_routing.plugin_errors %}
+            <tr><td>{{ row.filename|default:"directory" }}: {{ row.code }}</td><td>{{ row.cause|default:"—" }}</td><td>{{ row.fix|default:"—" }}</td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+        {% if recorded_routing.plugin_errors_shown < recorded_routing.plugin_errors_total %}<p>Showing {{ recorded_routing.plugin_errors_shown }} of {{ recorded_routing.plugin_errors_total }} errors.</p>{% endif %}
+      {% endif %}
+      <dl>
+        <dt>Plugin set digest</dt><dd>{% if recorded_routing.plugin_set_digest %}<code title="{{ recorded_routing.plugin_set_digest.full }}">{{ recorded_routing.plugin_set_digest.short }}</code>{% else %}—{% endif %}</dd>
+        <dt>Host implementation</dt><dd>{% if recorded_routing.host_implementation %}<code title="{{ recorded_routing.host_implementation.full }}">{{ recorded_routing.host_implementation.short }}</code>{% else %}—{% endif %}</dd>
+      </dl>
+    {% endif %}
+  </details>
+{% endif %}

@@ -2,6 +2,7 @@
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import connection
 
 from .classification_forms import catalogue_field
 from .configuration import (
@@ -330,6 +331,74 @@ class DocumentFilterForm(forms.Form):
 
 class ReparseForm(forms.Form):
     extraction_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+
+
+class DocumentSelectionField(forms.Field):
+    """Repeatable hidden document ids, read as integers without a table lookup.
+
+    A `ModelMultipleChoiceField` would refuse the whole selection when one selected
+    document was deleted after the list rendered; the row is reported on its own instead.
+    """
+
+    widget = forms.MultipleHiddenInput
+
+    def to_python(self, value):
+        low, high = connection.ops.integer_field_range(Document._meta.pk.get_internal_type())
+        selected = []
+        for item in value if isinstance(value, list) else [value]:
+            try:
+                pk = int(item)
+            except TypeError, ValueError:
+                pk = None
+            if pk is None or not low <= pk <= high:
+                raise ValidationError(
+                    "The selection is invalid; reload the documents list."
+                ) from None
+            selected.append(pk)
+        return list(dict.fromkeys(selected))
+
+
+class BulkReparseForm(forms.Form):
+    """Re-parse the selected documents, carrying one hidden revision per selected row.
+
+    The revision has to travel in the form: reading it when the POST arrives would make
+    the guard a no-op and let a re-parse overwrite a review opened in another tab.
+    """
+
+    MAX_DOCUMENTS = 25
+    documents = DocumentSelectionField(
+        error_messages={"required": "Select at least one document to re-parse."}
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        keys = self.data.getlist(self.add_prefix("documents")) if self.is_bound else []
+        for key in list(dict.fromkeys(keys))[: self.MAX_DOCUMENTS + 1]:
+            self.fields[self.add_prefix(f"revision_{key}")] = forms.IntegerField(
+                min_value=0, widget=forms.HiddenInput
+            )
+
+    def clean_documents(self):
+        selected = self.cleaned_data["documents"]
+        if len(selected) > self.MAX_DOCUMENTS:
+            raise ValidationError(
+                f"Re-parse at most {self.MAX_DOCUMENTS} documents at once; narrow the selection."
+            )
+        return selected
+
+    def clean(self):
+        cleaned = super().clean()
+        documents = cleaned.get("documents")
+        if documents is None:
+            return cleaned
+        revisions = {}
+        for pk in documents:
+            revision = cleaned.get(f"revision_{pk}")
+            if revision is None:
+                raise ValidationError("The selection changed; reload the documents list.")
+            revisions[pk] = revision
+        cleaned["revisions"] = revisions
+        return cleaned
 
 
 class DeleteDocumentForm(forms.Form):

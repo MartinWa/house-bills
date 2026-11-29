@@ -315,12 +315,12 @@ nor invalidate a proposal already recorded.
 | # | Step | Command or place |
 | --- | --- | --- |
 | 1 | Upload the PDF as usual; it lands in **Needs review** with an unsupported-layout or unknown-vendor reason. | upload form |
-| 2 | Read what that attempt recorded: **Extraction source** on the document page, and the installed set with its load errors. | document page, `/parsers/` |
+| 2 | Read what that attempt recorded: **Extraction source** and **Recorded routing** on the document page (unknown vendor with the identifiers found, formats considered against formats selected), and the installed set with its load errors. | document page, `/parsers/` |
 | 3 | Set `HOUSE_BILLS_DEV_PARSER_PLUGINS` to an ignored authoring directory, copy the closest example there, rename the module and reset `FAMILY`, `VERSION` and `REVISION`. | `docs/examples/parsers/` into `private/parsers/` |
 | 4 | Read the evidence. The command rereads the PDF and prints its lines with page, box and text, up to `--max-lines` (200 by default); for staff, the **Stored page evidence** disclosure on the document page shows the first 100 lines as the latest attempt recorded them, which may predate the file under test. | `python manage.py parser_try --document <id> --lines` |
 | 5 | Fill in `matches` and `parse`, re-running after each edit to read the recorded attempt, matches, routing, candidate and issues. | `python manage.py parser_try --document <id>` |
 | 6 | Publish for the serving worker, then confirm the load. | restart the service, `python manage.py parsers --check` |
-| 7 | Create the vendor, enter its organization and VAT identifiers **normalized** (`5560000000`, `SE556000000001`) and tick the new invoice format. | Administration, **Vendor identification** and the vendor form |
+| 7 | Create the vendor, enter its organization and VAT identifiers **normalized** (`5560000000`, `SE556000000001`) and tick the new invoice format. The panel's **Create the vendor** and **Select the invoice format** links open the admin form directly. | Administration, **Vendor identification** and the vendor form |
 | 8 | Prove the routing the application will now use: exactly one match, marked routed, with the vendor's format as the selected family. | `python manage.py parser_try --document <id>` |
 | 9 | Re-parse and review; the proposal now names the parser in **Extraction source**. | `python manage.py parse_documents <id>` |
 
@@ -444,6 +444,14 @@ One iteration of the loop, in order, from an example file to a reviewed proposal
    python manage.py parse_documents <id>
    ```
 
+   Without a terminal, the **Documents** list shows which documents the change
+   invalidated: its **Parser** column marks them **Stale** and the **Stale** filter selects
+   them, clearing the default **Needs attention** filter because an invalidated document is
+   usually approved and done. Select the rows and press **Re-parse selected**; each row
+   carries the extraction revision the page rendered, so a document re-parsed elsewhere
+   since the page loaded is reported instead of overwritten, and at most 25 rows are
+   accepted per submit.
+
 8. **Review** the new proposal and approve or correct it. A retained correction only
    accepts the parser it recorded.
 
@@ -547,12 +555,12 @@ private namespace and prints its identity or its code with the cause and fix abo
 
 | Symptom | Cause | Next step |
 | --- | --- | --- |
-| The document says **Invoice layout is unsupported** while `parser_try` lists a match | The recognized vendor has no invoice format selected, so the family is skipped before its matcher runs | Tick the format on the vendor, then re-parse; see [vendor prerequisites](#vendor-prerequisites) |
+| The document says **Invoice layout is unsupported** while `parser_try` lists a match | The recognized vendor has no invoice format selected, so the family is skipped before its matcher runs | **Recorded routing** on the document page says **No format selected on this vendor, so no parser was run** and links to the vendor; tick the format there, then re-parse; see [vendor prerequisites](#vendor-prerequisites) |
 | The ambiguity message names two matches | Matcher overlap: both `matches` functions accept the same pages, usually because one is too loose about a shared label | Tighten the narrower parser's `matches`, or give the new structure its own version; see [family, version and revision](#family-version-and-revision) |
 | `parser_try --lines` shows no lines at all, and the attempt reports **PDF has no readable text. Manual review is required.** | A scanned PDF has no text layer, and OCR is out of scope | Enter the invoice manually; a parser needs text to match |
 | The parser loads but the proposal is rejected as malformed | Candidate contract: an unsupported unit, a duplicate section ID, too many sections or usages, or an unserializable value | Compare the returned candidate with [the result contract](parser-results.md) |
 | `import_failed` with no further detail | The loader records the code only, by design, so the module's own error is the only source of detail | `python manage.py parser_explain <file>` for the code with its cause and fix; then run the file's own code |
-| A document still shows an old proposal after a parser change | The attempt is immutable; installing a file, restarting the worker or re-parsing another document never rewrites it | `python manage.py parse_documents <id>` and review the new proposal |
+| A document still shows an old proposal after a parser change | The attempt is immutable; installing a file, restarting the worker or re-parsing another document never rewrites it | The **Documents** list marks the row **Stale**; re-parse it there, or with `python manage.py parse_documents <id>`, and review the new proposal |
 | A retained correction is refused because the host implementation changed | The recorded host implementation digest no longer matches the running code, so the correction cannot verify the code that would apply it | Re-parse and review a new proposal first, then correct from that one; the message names it and says to re-parse, see [re-parsing and stale forms](review.md#re-parsing-and-stale-forms) |
 
 ## Public API reference

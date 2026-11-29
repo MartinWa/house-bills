@@ -4,6 +4,13 @@
   <h2>Installed parsers</h2>
   <p>Read-only view of the parser profiles this worker loaded, its load errors and vendor invoice formats with no installed parser.</p>
   {% include "bills/_parser_health.html" with parser_health=health %}
+  <section aria-labelledby="directory-heading">
+    <h3 id="directory-heading">Parser directory</h3>
+    <p>State: <code>{{ parser_directory.label }}</code></p>
+    <p class="parser-health-note">{{ parser_directory.note }}</p>
+    <p>{% if gate.ok %}The deployment gate passes for this worker: the host implementation is available, no file was rejected and every configured vendor format has an installed parser.{% else %}The deployment gate would fail for this worker: <code>manage.py parsers --check</code> refuses it because:{% endif %}</p>
+    {% if not gate.ok %}<ul>{% for problem in gate.problems %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+  </section>
   <section aria-labelledby="profiles-heading">
     <h3 id="profiles-heading">Installed profiles</h3>
     {% if profiles %}
@@ -55,6 +62,8 @@
     <dl>
       <dt>Host implementation</dt>
       <dd>{% if host_implementation %}<code title="{{ host_implementation.full }}">{{ host_implementation.short }}</code>{% else %}Unavailable; retained corrections are refused.{% endif %}</dd>
+      <dt>Plugin set</dt>
+      <dd>{% if plugin_set %}<code title="{{ plugin_set.full }}">{{ plugin_set.short }}</code>{% else %}Unavailable; every attempt records an empty digest.{% endif %}</dd>
       <dt>Parser API version</dt><dd>{{ api_version }}</dd>
       <dt>Application version</dt><dd>{{ app_version }}</dd>
     </dl>

@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import permission_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Prefetch, Q
@@ -17,10 +17,12 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from filelock import Timeout
 
+from . import parser_profiles
 from .content_review import CONTENT_REVIEW_STATES
 from .deleting import StaleDeletionError, deletion_token
 from .deleting import delete_document as remove_document
 from .forms import (
+    BulkReparseForm,
     CoverageFilterForm,
     DeleteDocumentForm,
     DocumentFilterForm,
@@ -35,15 +37,19 @@ from .invoice_folders import invoice_folders
 from .manual_entries import create_manual_entry
 from .models import BillingSection, Document, Invoice
 from .parser_health import missing_vendor_formats
-from .parser_profiles import installed_profile, short_fingerprint
+from .parser_profiles import installed_profile, latest_attempts, short_fingerprint, stale_documents
 from .parsing import registry
 from .parsing.api import API_VERSION
 from .presentation import (
     extraction_source,
     extraction_summary,
     load_errors,
+    parser_directory,
+    parser_gate,
     parser_health,
+    parser_state,
     proposal_differences,
+    recorded_routing,
     review_summary,
     stored_evidence,
     warning_details,
@@ -184,7 +190,11 @@ def documents(request):
 
 def _documents_response(request, *, upload_form=None, status=200):
     query = request.GET.copy()
-    query.setdefault("processing", DocumentFilterForm.ATTENTION)
+    parser_filter = request.GET.get("parser") == parser_profiles.STALE
+    if not parser_filter:
+        # The stale set is dominated by approved and READY documents, so the default
+        # attention filter would hide exactly the rows a parser change invalidated.
+        query.setdefault("processing", DocumentFilterForm.ATTENTION)
     form = DocumentFilterForm(query)
     records = Document.objects.order_by("-created_at", "-pk")
     if form.is_valid():
@@ -212,10 +222,17 @@ def _documents_response(request, *, upload_form=None, status=200):
             )
         elif processing:
             records = records.filter(state=processing)
+        if parser_filter:
+            records = stale_documents(records)
     else:
         records = records.none()
         status = max(status, 400)
     page = Paginator(records, 50).get_page(request.GET.get("page"))
+    rows = list(page.object_list)
+    page.object_list = rows
+    attempts = latest_attempts(rows)
+    for record in rows:
+        record.parser_state = parser_state(attempts.get(record.pk))
     for key in ("page", "upload", "storage"):
         query.pop(key, None)
     return render(
@@ -227,6 +244,8 @@ def _documents_response(request, *, upload_form=None, status=200):
             "attention_only": form.is_valid()
             and form.cleaned_data["processing"] == DocumentFilterForm.ATTENTION,
             "filter_query": query.urlencode(),
+            "parser_stale": parser_filter,
+            "bulk_limit": BulkReparseForm.MAX_DOCUMENTS,
             "upload_form": upload_form if upload_form is not None else UploadForm(),
             "limit": settings.MAX_PDF_UPLOAD_BYTES,
         },
@@ -276,6 +295,7 @@ def document(request, pk):
             "invoice": invoice,
             "differences": proposal_differences(invoice, attempt, pending_only=True),
             "extraction_source": extraction_source(attempt),
+            "recorded_routing": recorded_routing(attempt) if request.user.is_staff else None,
             "stored_evidence": stored_evidence(attempt) if request.user.is_staff else None,
             "parser_health": parser_health(),
             "reparse_form": ReparseForm(
@@ -654,6 +674,7 @@ def review(request, pk):
 @staff_member_required
 def parsers(request):
     health = parser_health()
+    missing = missing_vendor_formats()
     return render(
         request,
         "bills/parsers.html",
@@ -672,9 +693,12 @@ def parsers(request):
                         for vendor in row["vendors"]
                     ],
                 }
-                for row in missing_vendor_formats()
+                for row in missing
             ],
+            "parser_directory": parser_directory(),
+            "gate": parser_gate(health, missing),
             "host_implementation": short_fingerprint(registry.host_implementation_digest()),
+            "plugin_set": short_fingerprint(registry.parser_set_digest(settings.APP_VERSION)),
             "api_version": API_VERSION,
             "app_version": settings.APP_VERSION,
         },
@@ -707,6 +731,73 @@ def reparse(request, pk):
         return redirect("bills:document", pk=pk)
     messages.info(request, "New extraction is ready for review. Approved values are retained.")
     return redirect("bills:document", pk=pk)
+
+
+@never_cache
+@require_POST
+def reparse_documents(request):
+    """Re-parse the selected documents with one recorded revision per row.
+
+    The same access policy as `reparse`: any signed-in user who may open a document may
+    re-parse it, here or one at a time. Each row carries the revision the list rendered,
+    so a selection made before another tab re-parsed a document reports staleness for
+    that row instead of overwriting the newer work.
+    """
+    form = BulkReparseForm(request.POST)
+    if not form.is_valid():
+        refusals = " ".join(form.errors.get(NON_FIELD_ERRORS) or form.errors.get("documents", []))
+        messages.error(request, refusals or "The selection is invalid; reload the documents list.")
+        return redirect("bills:documents")
+    revisions = form.cleaned_data["revisions"]
+    documents = Document.objects.in_bulk(revisions)
+    for pk, expected_revision in revisions.items():
+        document = documents.get(pk)
+        if document is None:
+            messages.error(
+                request, f"Document {pk}: it is no longer available; reload the documents list."
+            )
+            continue
+        if document.source == Document.Source.MANUAL:
+            messages.warning(
+                request, f"{document.display_name}: manual entries have no original PDF."
+            )
+            continue
+        try:
+            attempt = parse_document(pk, force=True, expected_revision=expected_revision)
+        except StaleReviewError:
+            messages.error(
+                request,
+                f"{document.display_name}: a newer extraction exists; reload the documents "
+                "list before re-parsing.",
+            )
+            continue
+        except OSError, DatabaseError, Timeout, ValidationError:
+            messages.error(
+                request, f"{document.display_name}: re-parsing is unavailable; retry storage."
+            )
+            continue
+        if attempt is None:
+            messages.error(
+                request,
+                f"{document.display_name}: the original is unavailable. Retry storage "
+                "before re-parsing.",
+            )
+            continue
+        if attempt.error:
+            # A read failure still records an attempt; reporting it as ready for review
+            # would hide the work the row still needs.
+            messages.error(
+                request,
+                f"{document.display_name}: extraction {attempt.revision} needs attention. "
+                f"{attempt.error}",
+            )
+            continue
+        messages.info(
+            request,
+            f"{document.display_name}: extraction {attempt.revision} is ready for review. "
+            "Approved values are retained.",
+        )
+    return redirect("bills:documents")
 
 
 @never_cache

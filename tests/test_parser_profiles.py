@@ -526,6 +526,11 @@ def test_parser_entry_point_exceptions_never_reach_output(
     # The staff disclosure is what makes the recorded lines readable; the sentinel is
     # not among them, because the loader records a bounded code instead.
     assert "Recorded at extraction time" in body
+    # The recorded routing panel renders the same attempt: the failure row shows the
+    # bounded stage and code the loader recorded, never the exception text behind it.
+    assert 'class="recorded-routing"' in body
+    failure = attempt.candidate["routing"]["failures"][0]
+    assert f"{failure['stage']}: {failure['code']}" in body
     output = io.StringIO()
     call_command("parsers", stdout=output)
     assert SECRET not in output.getvalue()

@@ -32,11 +32,11 @@ td ul { padding-left: 1rem; margin: 0; }
 .table-scroll { overflow-x: auto; margin: 1rem 0; border: 1px solid #e1d8c3; border-radius: .65rem; }
 .extraction-history { margin-top: 2rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; }
 .extraction-history > summary { cursor: pointer; font-weight: 650; }
-.extraction-source, .stored-evidence { margin-top: 1rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; overflow-wrap: anywhere; }
-.extraction-source > summary, .stored-evidence > summary { cursor: pointer; font-weight: 650; }
-.extraction-source dl { margin: .5rem 0; }
+.extraction-source, .recorded-routing, .stored-evidence { margin-top: 1rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; overflow-wrap: anywhere; }
+.extraction-source > summary, .recorded-routing > summary, .stored-evidence > summary { cursor: pointer; font-weight: 650; }
+.extraction-source dl, .recorded-routing dl { margin: .5rem 0; }
 .stored-evidence td { white-space: pre-wrap; }
-.extraction-source dd { overflow-wrap: anywhere; }
+.extraction-source dd, .recorded-routing dd { overflow-wrap: anywhere; }
 .parser-health-note { color: #60543d; font-size: .9rem; }
 .schedule-details { margin-top: 2rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; }
 .schedule-details > summary { cursor: pointer; font-weight: 650; }
@@ -49,6 +49,7 @@ dd { margin: 0; }
 .filters label { display: block; margin-bottom: .35rem; font-size: .85rem; font-weight: 600; color: #60543d; }
 .filter-field { flex: 1 1 10rem; }
 .filter-field input, .filter-field select { width: 100%; }
+.parser-filter { margin: .5rem 0; font-size: .9rem; }
 .clear-filters { padding: .6rem 0; white-space: nowrap; }
 .review-row.is-removed { opacity: .7; }
 .review-row.is-removed > .field-grid { display: none; }
@@ -90,7 +91,7 @@ button:disabled { cursor: wait; opacity: .7; }
 .status { display: inline-block; padding: .2rem .55rem; border: 1px solid #e1d8c3; border-radius: .4rem; background: #f4f0e5; font-size: .8rem; white-space: nowrap; }
 .status-approved, .status-ready { background: #edf2dc; border-color: #c9d5b0; color: #395027; }
 .status-review, .status-inbox { background: #fff2c9; border-color: #e6d49c; color: #705114; }
-.status-failed { background: #fff0e9; border-color: #e1b8a8; color: #8e382c; }
+.status-failed, .status-stale { background: #fff0e9; border-color: #e1b8a8; color: #8e382c; }
 .status-manual { background: #eef1f7; border-color: #c9d2e3; color: #35455f; }
 .status-received { background: #edf2dc; border-color: #c9d5b0; color: #395027; }
 .status-needs_review, .status-unassigned { background: #fff2c9; border-color: #e6d49c; color: #705114; }
