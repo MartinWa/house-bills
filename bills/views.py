@@ -41,9 +41,11 @@ from .parsing.api import API_VERSION
 from .presentation import (
     extraction_source,
     extraction_summary,
+    load_errors,
     parser_health,
     proposal_differences,
     review_summary,
+    stored_evidence,
     warning_details,
 )
 from .processing import parse_document
@@ -274,6 +276,7 @@ def document(request, pk):
             "invoice": invoice,
             "differences": proposal_differences(invoice, attempt, pending_only=True),
             "extraction_source": extraction_source(attempt),
+            "stored_evidence": stored_evidence(attempt) if request.user.is_staff else None,
             "parser_health": parser_health(),
             "reparse_form": ReparseForm(
                 initial={"extraction_revision": source.extraction_revision}
@@ -650,11 +653,13 @@ def review(request, pk):
 @require_GET
 @staff_member_required
 def parsers(request):
+    health = parser_health()
     return render(
         request,
         "bills/parsers.html",
         {
-            "health": parser_health(),
+            "health": health,
+            "load_errors": load_errors(health["errors"]),
             "profiles": [installed_profile(parser) for parser in registry.parsers()],
             "missing": [
                 {

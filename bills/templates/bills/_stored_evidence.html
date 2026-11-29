@@ -1,0 +1,17 @@
+{% if user.is_staff and stored_evidence %}
+  <details class="stored-evidence">
+    <summary>Stored page evidence</summary>
+    {% if stored_evidence.rows %}
+      <p>Recorded at extraction time by the latest attempt; a re-parse replaces these lines.</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Page</th><th scope="col">Box</th><th scope="col">Text</th></tr></thead>
+        <tbody>{% for row in stored_evidence.rows %}
+          <tr><td>{{ row.page|default:"—" }}</td><td><code>{{ row.bbox|default:"—" }}</code></td><td>{{ row.text }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      {% if stored_evidence.shown < stored_evidence.total %}<p>Showing {{ stored_evidence.shown }} of {{ stored_evidence.total }} lines.</p>{% endif %}
+    {% else %}
+      <p>No evidence recorded; re-parse the document to record the lines it reads.</p>
+    {% endif %}
+  </details>
+{% endif %}

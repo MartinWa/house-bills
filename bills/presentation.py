@@ -1,10 +1,11 @@
 """Exact display values and semantic differences between approval and extraction."""
 
+import math
 import re
 from datetime import date, timedelta
 
+from . import parser_codes, parser_profiles
 from . import parser_health as parser_health_state
-from . import parser_profiles
 from .categories import CATEGORY_LABELS, subcategory_label
 from .models import Property, Service, Usage, Vendor
 from .parsing import registry
@@ -38,6 +39,104 @@ def extraction_source(attempt):
     else:
         reason, mismatch = PROFILE_NOT_ROUTED, False
     return {**summary, "reason": reason, "mismatch": mismatch}
+
+
+MAX_EVIDENCE_ROWS = 100
+MAX_EVIDENCE_TEXT = 200
+MAX_EVIDENCE_COORD_TEXT = 12
+
+
+def _evidence_page(value):
+    """The recorded page number, or None when the row does not carry one."""
+    return value if type(value) is int else None
+
+
+def _evidence_coordinate(value):
+    """One recorded coordinate, at the precision the reader recorded it.
+
+    Compact rather than rounded: three decimals are the reader's own rounding, trailing
+    zeros are dropped, and only a value too wide for the column falls back to six
+    significant digits, which bounds the cell without inventing a different number.
+    """
+    try:
+        number = float(value)
+    except OverflowError:
+        return ""
+    if not math.isfinite(number):
+        return ""
+    text = f"{number:.3f}".rstrip("0").rstrip(".")
+    return text if len(text) <= MAX_EVIDENCE_COORD_TEXT else f"{number:.6g}"
+
+
+def _evidence_bbox(value):
+    """The recorded box as one display value, or empty unless it is four finite numbers.
+
+    The box is held to the candidate contract and nothing stricter: any four finite
+    numbers are the box that was recorded, so the evidence view never discards a box the
+    application accepted. A row is JSON from a field this view did not write, so a
+    hand-edited or legacy row may also hold a bool, a string or a non-finite number.
+    """
+    if not isinstance(value, list) or len(value) != 4:
+        return ""
+    parts = []
+    for number in value:
+        if type(number) not in (int, float):
+            return ""
+        coordinate = _evidence_coordinate(number)
+        if not coordinate:
+            return ""
+        parts.append(coordinate)
+    return ", ".join(parts)
+
+
+def _evidence_text(value):
+    """The recorded line as a bounded excerpt that keeps its own spacing.
+
+    Authors read these lines to write patterns against them, so the spacing has to be
+    the spacing the parser saw; only characters that are neither printable nor
+    whitespace are replaced, and the cell renders the rest with `white-space: pre-wrap`.
+    """
+    if not isinstance(value, str):
+        return ""
+    excerpt = "".join(
+        character if character.isprintable() or character.isspace() else " " for character in value
+    )
+    return excerpt[:MAX_EVIDENCE_TEXT]
+
+
+def _evidence_row(row):
+    return {
+        "page": _evidence_page(row.get("page")),
+        "bbox": _evidence_bbox(row.get("bbox")),
+        "text": _evidence_text(row.get("text")),
+    }
+
+
+def stored_evidence(attempt):
+    """The bounded lines an attempt recorded, or None when there is no attempt.
+
+    The cap is applied before a row is formatted, and the count is the stored entry
+    count: `page_evidence` holds the whole PDF, so rendering the first hundred lines of
+    a long document must not cost a pass over the whole field.
+    """
+    if attempt is None:
+        return None
+    evidence = attempt.page_evidence if isinstance(attempt.page_evidence, list) else []
+    rows = [_evidence_row(row) for row in evidence[:MAX_EVIDENCE_ROWS] if isinstance(row, dict)]
+    return {"rows": rows, "shown": len(rows), "total": len(evidence)}
+
+
+def load_errors(errors):
+    """Each recorded load error with the authored cause and fix from the loader's code table."""
+    return [
+        {
+            "filename": row["filename"],
+            "code": row["code"],
+            "cause": parser_codes.cause(row["code"]),
+            "fix": parser_codes.fix(row["code"]),
+        }
+        for row in errors
+    ]
 
 
 def parser_health():
