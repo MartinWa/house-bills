@@ -7,7 +7,7 @@
       <p>Recorded at extraction time by the latest attempt. It describes the formats the application considered then, not every installed parser; <code>manage.py parser_try</code> answers what any installed parser would do now.</p>
       <dl>
         <dt>Vendor</dt>
-        <dd>{% if recorded_routing.vendor %}<a href="{{ recorded_routing.vendor.url }}">{{ recorded_routing.vendor.name }}</a>{% else %}Unknown vendor{% if recorded_routing.identifiers %}, matched by the identifiers below{% endif %}. <a href="{{ recorded_routing.vendor_add_url }}">Create the vendor</a>.{% endif %}</dd>
+        <dd>{% if recorded_routing.vendor %}<a href="{{ recorded_routing.vendor.url }}">{{ recorded_routing.vendor.name }}</a>{% elif recorded_routing.ambiguous_vendor %}<strong>Ambiguous vendor identification</strong>: the identifiers below already belong to {% for row in recorded_routing.identifier_vendors %}<a href="{{ row.url }}">{{ row.name }}</a>{% if not forloop.last %} and {% endif %}{% endfor %}, so no vendor was recognized. Remove the duplicate mapping in Administration.{% else %}Unknown vendor{% if recorded_routing.identifiers %}, matched by the identifiers below{% endif %}. <a href="{{ recorded_routing.vendor_add_url }}">Create the vendor</a>.{% endif %}</dd>
         {% if recorded_routing.identifiers %}
           <dt>Issuer identifiers found</dt>
           <dd>{% for row in recorded_routing.identifiers %}<code>{{ row.kind|default:"identifier" }}: {{ row.value }}</code> {% endfor %}{% if recorded_routing.identifiers_shown < recorded_routing.identifiers_total %}<br>Showing {{ recorded_routing.identifiers_shown }} of {{ recorded_routing.identifiers_total }} identifiers.{% endif %}</dd>

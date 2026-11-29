@@ -698,6 +698,7 @@ def parsers(request):
             "parser_directory": parser_directory(),
             "gate": parser_gate(health, missing),
             "host_implementation": short_fingerprint(registry.host_implementation_digest()),
+            "plugin_set": short_fingerprint(registry.parser_set_digest(settings.APP_VERSION)),
             "api_version": API_VERSION,
             "app_version": settings.APP_VERSION,
         },
@@ -747,18 +748,22 @@ def reparse_documents(request):
         refusals = " ".join(form.errors.get(NON_FIELD_ERRORS) or form.errors.get("documents", []))
         messages.error(request, refusals or "The selection is invalid; reload the documents list.")
         return redirect("bills:documents")
-    for document in form.cleaned_data["documents"]:
+    revisions = form.cleaned_data["revisions"]
+    documents = Document.objects.in_bulk(revisions)
+    for pk, expected_revision in revisions.items():
+        document = documents.get(pk)
+        if document is None:
+            messages.error(
+                request, f"Document {pk}: it is no longer available; reload the documents list."
+            )
+            continue
         if document.source == Document.Source.MANUAL:
             messages.warning(
                 request, f"{document.display_name}: manual entries have no original PDF."
             )
             continue
         try:
-            attempt = parse_document(
-                document.pk,
-                force=True,
-                expected_revision=form.cleaned_data["revisions"][document.pk],
-            )
+            attempt = parse_document(pk, force=True, expected_revision=expected_revision)
         except StaleReviewError:
             messages.error(
                 request,
@@ -776,6 +781,15 @@ def reparse_documents(request):
                 request,
                 f"{document.display_name}: the original is unavailable. Retry storage "
                 "before re-parsing.",
+            )
+            continue
+        if attempt.error:
+            # A read failure still records an attempt; reporting it as ready for review
+            # would hide the work the row still needs.
+            messages.error(
+                request,
+                f"{document.display_name}: extraction {attempt.revision} needs attention. "
+                f"{attempt.error}",
             )
             continue
         messages.info(

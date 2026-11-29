@@ -9,7 +9,7 @@ from django.urls import reverse
 from . import parser_codes, parser_profiles
 from . import parser_health as parser_health_state
 from .categories import CATEGORY_LABELS, subcategory_label
-from .models import Property, Service, Usage, Vendor
+from .models import Property, Service, Usage, Vendor, VendorIssuerIdentifier
 from .parsing import registry
 from .parsing.compatibility import cost_totals_candidate
 from .parsing.plugins import safe_filename
@@ -248,6 +248,28 @@ def _routing_plugin_errors(value):
     return rows
 
 
+def _identifier_vendors(identifiers):
+    """The vendors whose issuer identifiers the invoice actually printed.
+
+    Recognition leaves the vendor empty both when nothing matches and when the printed
+    identifiers belong to more than one vendor, and only the second case is a mapping to
+    repair: the panel must not offer to create a vendor that already exists.
+    """
+    if not identifiers:
+        return []
+    vendors = {}
+    rows = VendorIssuerIdentifier.objects.filter(
+        kind__in={row["kind"] for row in identifiers},
+        value__in={row["value"] for row in identifiers},
+    ).select_related("vendor")
+    for row in rows:
+        vendors[row.vendor_id] = row.vendor
+    return [
+        {"name": vendor.name, "url": reverse("admin:bills_vendor_change", args=[vendor.pk])}
+        for vendor in sorted(vendors.values(), key=lambda vendor: (vendor.name, vendor.pk))
+    ]
+
+
 def recorded_routing(attempt):
     """What the attempt recorded about routing, bounded, for the staff-only panel.
 
@@ -272,6 +294,7 @@ def recorded_routing(attempt):
     failures = _routing_failures(routing.get("failures"))
     plugin_errors = _routing_plugin_errors(routing.get("plugin_errors"))
     identifiers = _routing_identifiers(routing.get("issuer_identifiers"))
+    identifier_vendors = _identifier_vendors(identifiers) if vendor is None else []
     families_recorded = {"families_considered", "families_selected"} <= routing.keys()
     return {
         "legacy": False,
@@ -280,7 +303,11 @@ def recorded_routing(attempt):
             if vendor
             else None
         ),
-        "vendor_add_url": reverse("admin:bills_vendor_add") if vendor is None else "",
+        "vendor_add_url": (
+            reverse("admin:bills_vendor_add") if vendor is None and not identifier_vendors else ""
+        ),
+        "identifier_vendors": identifier_vendors,
+        "ambiguous_vendor": vendor is None and len(identifier_vendors) > 1,
         "identifiers": identifiers,
         "identifiers_shown": len(identifiers),
         "identifiers_total": (

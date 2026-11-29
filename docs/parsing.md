@@ -211,8 +211,9 @@ requires a restart of every worker before the notice or a re-parse sees them.
 **Installed parsers** (`/parsers/`, staff only, linked from the User menu next to
 Administration) lists every installed profile with its file, family/version/revision,
 short fingerprints and shared-sibling count; the load errors; each vendor format with no
-installed parser and a link to that vendor's admin page; and the host implementation
-digest with `API_VERSION` and `APP_VERSION`. Removing the selection on the vendor page is
+installed parser and a link to that vendor's admin page; and the host implementation and plugin-set
+digests with `API_VERSION` and `APP_VERSION`; the plugin-set digest is the one an attempt
+records, so a recorded attempt compares directly with the running worker. Removing the selection on the vendor page is
 the cleanup action. The command line stays the deployment gate:
 `manage.py parsers --check` fails on the same conditions, and the page repeats that
 changing files requires a container restart and an explicit re-parse. A staff check
@@ -229,9 +230,10 @@ page must not change routing under a running upload.
 **Document** also shows a staff-only **Recorded routing** disclosure beside **Extraction
 source**. It reports what that attempt recorded, and only that: the set is bounded by the
 invoice formats the application considered, so it never claims what another installed
-parser would do with the file. It names the vendor recognition or **Unknown vendor** with
-the issuer identifiers that were found, and links into the admin vendor form so the vendor
-can be created. It states the format selected on the vendor against the formats
+parser would do with the file. It names the vendor recognition, or states that the
+identification was ambiguous because the printed identifiers already belong to more than
+one vendor and links those vendors, or **Unknown vendor** with the identifiers that were
+found and links into the admin vendor form so the vendor can be created. It states the format selected on the vendor against the formats
 considered: when a vendor was recognized and selects none, the panel says **No format
 selected on this vendor, so no parser was run** and links to that vendor, which is the
 trap that otherwise leaves an attempt with no matches and no reason. Every recorded match
@@ -252,8 +254,9 @@ set and deliberately clears the default **Needs attention** filter, because a pa
 invalidates approved and done documents that the default would hide; it is a link rather
 than a filter field so that the default cannot travel with it. Selecting rows and
 choosing **Re-parse selected** re-parses up to 25 documents in one submit, each with the
-extraction revision the page rendered, and reports one outcome per row: a new extraction,
-a review opened elsewhere since the page loaded, or an original that is unavailable.
+extraction revision the page rendered, and reports one outcome per row: a new extraction, an extraction
+that recorded a read failure and needs attention, a review opened elsewhere since the page
+loaded, a document deleted since the page loaded, or an original that is unavailable.
 Manual entries are skipped. The write is the same action as **Re-parse document**, with the
 same access policy, and it retains approved values and earlier attempts.
 

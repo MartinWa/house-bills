@@ -5,6 +5,7 @@ already performs. Nothing on these pages loads, reloads or executes parser code.
 """
 
 import hashlib
+from pathlib import Path
 
 import pytest
 from django.db import connection
@@ -15,7 +16,7 @@ from django.utils.html import escape
 
 from bills import parser_codes, parser_profiles, presentation
 from bills.forms import BulkReparseForm
-from bills.models import Document, VendorLayoutFamily
+from bills.models import Document, Vendor, VendorIssuerIdentifier, VendorLayoutFamily
 from bills.parsing import registry
 from bills.services import record_extraction
 from tests.examples import EXAMPLES
@@ -24,6 +25,7 @@ from tests.test_parser_authoring import (
     configure_vendor_without_formats,
 )
 from tests.test_parsers_plugins import (
+    ISSUER,
     configure_vendor,
     install,
     pages,
@@ -140,6 +142,23 @@ def test_recorded_routing_panel_links_an_unknown_vendor(reviewer, settings, tmp_
     assert "Unknown vendor" in body
     assert reverse("admin:bills_vendor_add") in body
     assert "SE000000000000" in body
+
+
+def test_recorded_routing_panel_reports_an_ambiguous_vendor(reviewer, settings, tmp_path, client):
+    install(settings, tmp_path, plugin_source())
+    first, _ = configure_vendor()
+    second = Vendor.objects.create(name="Synthetic Second Utility", slug="second-utility")
+    VendorIssuerIdentifier.objects.create(vendor=second, kind="vat", value="SE000000999904")
+    cover = [*pages()[0], f"VAT-nr: {ISSUER}", "VAT-nr: SE000000999904"]
+    document, attempt, _ = upload(tmp_path, [cover], issuer=None)
+
+    body = panel(client.get(f"/documents/{document.pk}/"))
+
+    assert attempt.error == "Vendor identification is ambiguous."
+    assert "Ambiguous vendor identification" in body
+    assert reverse("admin:bills_vendor_change", args=[first.pk]) in body
+    assert reverse("admin:bills_vendor_change", args=[second.pk]) in body
+    assert reverse("admin:bills_vendor_add") not in body
 
 
 def test_recorded_routing_panel_renders_a_matcher_failure_with_cause_and_fix(
@@ -428,6 +447,49 @@ def test_bulk_reparse_skips_a_row_whose_revision_moved(reviewer, settings, tmp_p
     assert "a newer extraction exists" in body
 
 
+def test_bulk_reparse_reports_a_failed_read_as_needing_attention(
+    reviewer, settings, tmp_path, client
+):
+    install(settings, tmp_path, plugin_source())
+    configure_vendor()
+    document, _, _ = upload(tmp_path, pages())
+    (Path(settings.MEDIA_ROOT) / document.original_path).unlink()
+
+    response = client.post(
+        reverse("bills:reparse_documents"),
+        {
+            "documents": [str(document.pk)],
+            f"revision_{document.pk}": str(document.extraction_revision),
+        },
+        follow=True,
+    )
+    body = response.content.decode()
+
+    attempt = document.extractions.latest("revision")
+    assert attempt.error
+    assert "needs attention" in body
+    assert "is ready for review" not in body
+
+
+def test_bulk_reparse_reports_a_deleted_row_and_continues(reviewer, settings, tmp_path, client):
+    document = stale_document(client, settings, tmp_path)
+    gone = Document.objects.order_by("-pk").values_list("pk", flat=True).first() + 1
+
+    response = client.post(
+        reverse("bills:reparse_documents"),
+        {
+            "documents": [str(document.pk), str(gone)],
+            f"revision_{document.pk}": str(document.extraction_revision),
+            f"revision_{gone}": "0",
+        },
+        follow=True,
+    )
+    body = response.content.decode()
+
+    assert f"Document {gone}: it is no longer available" in body
+    assert document.extractions.count() == 2
+
+
 def test_bulk_reparse_skips_a_manual_entry(reviewer, client):
     document = Document.objects.create(source=Document.Source.MANUAL, state=Document.State.REVIEW)
 
@@ -568,6 +630,8 @@ def test_parsers_page_states_the_gate_without_resetting_the_registry(
 
     assert "The deployment gate passes for this worker" in body
     assert registry.status() is discovery
+    assert "<dt>Plugin set</dt>" in body
+    assert registry.parser_set_digest(settings.APP_VERSION)[:8] in body
 
 
 def test_parsers_page_reports_the_gate_failures(reviewer, settings, tmp_path, client):

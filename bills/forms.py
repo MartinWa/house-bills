@@ -332,6 +332,27 @@ class ReparseForm(forms.Form):
     extraction_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
 
+class DocumentSelectionField(forms.Field):
+    """Repeatable hidden document ids, read as integers without a table lookup.
+
+    A `ModelMultipleChoiceField` would refuse the whole selection when one selected
+    document was deleted after the list rendered; the row is reported on its own instead.
+    """
+
+    widget = forms.MultipleHiddenInput
+
+    def to_python(self, value):
+        selected = []
+        for item in value if isinstance(value, list) else [value]:
+            try:
+                selected.append(int(item))
+            except TypeError, ValueError:
+                raise ValidationError(
+                    "The selection is invalid; reload the documents list."
+                ) from None
+        return list(dict.fromkeys(selected))
+
+
 class BulkReparseForm(forms.Form):
     """Re-parse the selected documents, carrying one hidden revision per selected row.
 
@@ -340,10 +361,8 @@ class BulkReparseForm(forms.Form):
     """
 
     MAX_DOCUMENTS = 25
-    documents = forms.ModelMultipleChoiceField(
-        queryset=Document.objects.all(),
-        widget=forms.MultipleHiddenInput,
-        error_messages={"required": "Select at least one document to re-parse."},
+    documents = DocumentSelectionField(
+        error_messages={"required": "Select at least one document to re-parse."}
     )
 
     def __init__(self, *args, **kwargs):
@@ -354,21 +373,25 @@ class BulkReparseForm(forms.Form):
                 min_value=0, widget=forms.HiddenInput
             )
 
+    def clean_documents(self):
+        selected = self.cleaned_data["documents"]
+        if len(selected) > self.MAX_DOCUMENTS:
+            raise ValidationError(
+                f"Re-parse at most {self.MAX_DOCUMENTS} documents at once; narrow the selection."
+            )
+        return selected
+
     def clean(self):
         cleaned = super().clean()
         documents = cleaned.get("documents")
         if documents is None:
             return cleaned
-        if len(documents) > self.MAX_DOCUMENTS:
-            raise ValidationError(
-                f"Re-parse at most {self.MAX_DOCUMENTS} documents at once; narrow the selection."
-            )
         revisions = {}
-        for document in documents:
-            revision = cleaned.get(f"revision_{document.pk}")
+        for pk in documents:
+            revision = cleaned.get(f"revision_{pk}")
             if revision is None:
                 raise ValidationError("The selection changed; reload the documents list.")
-            revisions[document.pk] = revision
+            revisions[pk] = revision
         cleaned["revisions"] = revisions
         return cleaned
 
