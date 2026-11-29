@@ -132,8 +132,7 @@ def try_source(*, document_id=None, pdf_path=None):
     routed = set(routing["families_considered"])
     found, diagnostic_failures = _diagnostic_matches(pages)
     matches = [
-        {**registry.parser_identity(parser), "routed": parser.FAMILY in routed}
-        for parser in found
+        {**registry.parser_identity(parser), "routed": parser.FAMILY in routed} for parser in found
     ]
     attempt = _latest_attempt(document)
     return SourceTrial(
