@@ -192,6 +192,76 @@ def test_recorded_routing_panel_does_not_offer_a_vendor_that_now_exists(
     assert reverse("admin:bills_vendor_add") not in body
 
 
+def test_recorded_routing_panel_matches_identifiers_by_kind_and_value(
+    reviewer, client, settings, tmp_path
+):
+    install(settings, tmp_path, plugin_source())
+    vendor, _ = configure_vendor()
+    host = registry.host_implementation_digest()
+    routing = {
+        "vendor_id": None,
+        "selected_parser": None,
+        "layout_matches": [],
+        "issuer_identifiers": [{"kind": "organization", "value": ISSUER}],
+        "host_implementation": host,
+    }
+    document = recorded_document(routing=routing, name="wrong-kind")
+
+    body = panel(client.get(f"/documents/{document.pk}/"))
+
+    # A VAT number saved under the organization kind is not a match, exactly as
+    # recognition rejects the pairing.
+    assert vendor.name not in body
+    assert "No vendor carries these identifiers today" in body
+
+
+def test_recorded_routing_panel_looks_up_every_recorded_identifier(
+    reviewer, client, settings, tmp_path
+):
+    install(settings, tmp_path, plugin_source())
+    vendor, _ = configure_vendor()
+    host = registry.host_implementation_digest()
+    repeated = [{"kind": "vat", "value": f"SE000000999{i:03d}"} for i in range(8)]
+    routing = {
+        "vendor_id": None,
+        "selected_parser": None,
+        "layout_matches": [],
+        "issuer_identifiers": [*repeated, {"kind": "vat", "value": ISSUER}],
+        "host_implementation": host,
+    }
+    document = recorded_document(routing=routing, name="ninth-identifier")
+
+    body = panel(client.get(f"/documents/{document.pk}/"))
+
+    # The ninth recorded identifier is past the display cap and still finds its vendor.
+    assert "Showing 8 of 9 identifiers." in body
+    assert vendor.name in body
+    assert reverse("admin:bills_vendor_add") not in body
+
+
+def test_recorded_routing_panel_keeps_a_recognized_vendor_that_was_deleted(
+    reviewer, client, settings, tmp_path
+):
+    install(settings, tmp_path, plugin_source())
+    vendor = Vendor.objects.create(name="Synthetic Deleted Utility", slug="deleted-utility")
+    host = registry.host_implementation_digest()
+    routing = {
+        "vendor_id": vendor.pk,
+        "selected_parser": None,
+        "layout_matches": [],
+        "issuer_identifiers": [],
+        "host_implementation": host,
+    }
+    document = recorded_document(routing=routing, name="deleted-vendor")
+    vendor_pk = vendor.pk
+    vendor.delete()
+
+    body = panel(client.get(f"/documents/{document.pk}/"))
+
+    assert f"Vendor {vendor_pk} was recognized at extraction time" in body
+    assert "No vendor was recognized at extraction time" not in body
+
+
 def test_recorded_routing_panel_renders_a_matcher_failure_with_cause_and_fix(
     reviewer, settings, tmp_path, client
 ):

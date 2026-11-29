@@ -248,23 +248,45 @@ def _routing_plugin_errors(value):
     return rows
 
 
-def _identifier_vendors(identifiers):
+def _recorded_identifiers(value):
+    """Every (kind, value) pair the attempt recorded, not just the ones the panel shows.
+
+    Recognition writes one entry per labelled cover field, so the recorded set is the
+    whole evidence. Matching only the displayed entries would let a ninth identifier hide
+    the vendor that actually carries it and offer to create a second one.
+    """
+    if not isinstance(value, list):
+        return set()
+    return {
+        (entry["kind"], entry["value"])
+        for entry in value
+        if isinstance(entry, dict)
+        and isinstance(entry.get("kind"), str)
+        and isinstance(entry.get("value"), str)
+        and entry["kind"]
+        and entry["value"]
+    }
+
+
+def _identifier_vendors(pairs):
     """The vendors whose identifiers match today, as an aid beside the recorded outcome.
 
     The panel reports what the attempt recorded: no vendor was recognized. What those
     identifiers map to now is a different question, and asking it of the attempt would
     claim history the attempt does not carry. A conflict resolved after the fact must not
     resurrect a "create the vendor" link for a vendor that already exists.
+
+    Pairs are matched exactly: recognition looks an identifier up by kind *and* value, so
+    a VAT number stored under the organization kind must not count as a match here either.
     """
-    if not identifiers:
+    values = {value for _, value in pairs}
+    if not values:
         return []
     vendors = {}
-    rows = VendorIssuerIdentifier.objects.filter(
-        kind__in={row["kind"] for row in identifiers},
-        value__in={row["value"] for row in identifiers},
-    ).select_related("vendor")
+    rows = VendorIssuerIdentifier.objects.filter(value__in=values).select_related("vendor")
     for row in rows:
-        vendors[row.vendor_id] = row.vendor
+        if (row.kind, row.value) in pairs:
+            vendors[row.vendor_id] = row.vendor
     return [
         {"name": vendor.name, "url": reverse("admin:bills_vendor_change", args=[vendor.pk])}
         for vendor in sorted(vendors.values(), key=lambda vendor: (vendor.name, vendor.pk))
@@ -287,15 +309,20 @@ def recorded_routing(attempt):
     if "selected_parser" not in routing:
         return {"legacy": True}
     selected = routing.get("selected_parser")
-    vendor_id = routing.get("vendor_id")
-    vendor = Vendor.objects.filter(pk=vendor_id).first() if type(vendor_id) is int else None
+    recorded_vendor_id = routing.get("vendor_id")
+    recorded_vendor_id = recorded_vendor_id if type(recorded_vendor_id) is int else None
+    vendor = Vendor.objects.filter(pk=recorded_vendor_id).first()
     matches = _routing_matches(routing.get("layout_matches"), selected)
     considered = _routing_families(routing.get("families_considered"))
     chosen = _routing_families(routing.get("families_selected"))
     failures = _routing_failures(routing.get("failures"))
     plugin_errors = _routing_plugin_errors(routing.get("plugin_errors"))
     identifiers = _routing_identifiers(routing.get("issuer_identifiers"))
-    identifier_vendors = _identifier_vendors(identifiers) if vendor is None else []
+    identifier_vendors = (
+        _identifier_vendors(_recorded_identifiers(routing.get("issuer_identifiers")))
+        if vendor is None
+        else []
+    )
     families_recorded = {"families_considered", "families_selected"} <= routing.keys()
     return {
         "legacy": False,
@@ -304,6 +331,9 @@ def recorded_routing(attempt):
             if vendor
             else None
         ),
+        # The recorded id is history even when the vendor record has since been deleted.
+        "recorded_vendor_id": recorded_vendor_id,
+        "vendor_missing": recorded_vendor_id is not None and vendor is None,
         "vendor_add_url": (
             reverse("admin:bills_vendor_add") if vendor is None and not identifier_vendors else ""
         ),

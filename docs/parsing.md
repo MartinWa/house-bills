@@ -230,11 +230,13 @@ page must not change routing under a running upload.
 **Document** also shows a staff-only **Recorded routing** disclosure beside **Extraction
 source**. It reports what that attempt recorded, and only that: the set is bounded by the
 invoice formats the application considered, so it never claims what another installed
-parser would do with the file. It names the vendor recognition, or states that the
-identification was ambiguous because the printed identifiers already belong to more than
-one vendor and links those vendors, or **Unknown vendor** with the identifiers that were
-found and links into the admin vendor form so the vendor can be created. It states the format selected on the vendor against the formats
-considered: when a vendor was recognized and selects none, the panel says **No format
+parser would do with the file. It names the vendor the attempt recognized, states that a
+recognized vendor's record has since been deleted, or states that **No vendor was
+recognized at extraction time** and lists the identifiers that were found. Beside that
+recorded outcome it shows what those identifiers map to today, matched by kind and value as
+recognition matches them: the vendors that carry them, with the duplicate mapping to remove
+when there are several, or the admin form to create one when there are none. It states the
+format selected on the vendor against the formats considered: when a vendor was recognized and selects none, the panel says **No format
 selected on this vendor, so no parser was run** and links to that vendor, which is the
 trap that otherwise leaves an attempt with no matches and no reason. Every recorded match
 is listed with its file and marked **Selected** or **Matched but not selected**, so the
