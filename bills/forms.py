@@ -2,6 +2,7 @@
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import connection
 
 from .classification_forms import catalogue_field
 from .configuration import (
@@ -342,14 +343,18 @@ class DocumentSelectionField(forms.Field):
     widget = forms.MultipleHiddenInput
 
     def to_python(self, value):
+        low, high = connection.ops.integer_field_range(Document._meta.pk.get_internal_type())
         selected = []
         for item in value if isinstance(value, list) else [value]:
             try:
-                selected.append(int(item))
+                pk = int(item)
             except TypeError, ValueError:
+                pk = None
+            if pk is None or not low <= pk <= high:
                 raise ValidationError(
                     "The selection is invalid; reload the documents list."
                 ) from None
+            selected.append(pk)
         return list(dict.fromkeys(selected))
 
 

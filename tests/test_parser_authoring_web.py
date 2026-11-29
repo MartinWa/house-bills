@@ -132,32 +132,63 @@ def test_recorded_routing_panel_explains_a_vendor_without_a_format(
     assert "plugin_synthetic" not in body
 
 
-def test_recorded_routing_panel_links_an_unknown_vendor(reviewer, settings, tmp_path, client):
+def test_recorded_routing_panel_offers_to_create_an_unknown_vendor(
+    reviewer, settings, tmp_path, client
+):
     install(settings, tmp_path, plugin_source())
     document, attempt, _ = upload(tmp_path, pages(), issuer="SE000000000000")
 
     body = panel(client.get(f"/documents/{document.pk}/"))
 
     assert attempt.candidate["routing"]["vendor_id"] is None
-    assert "Unknown vendor" in body
+    assert "No vendor was recognized at extraction time" in body
+    assert "No vendor carries these identifiers today" in body
     assert reverse("admin:bills_vendor_add") in body
     assert "SE000000000000" in body
 
 
-def test_recorded_routing_panel_reports_an_ambiguous_vendor(reviewer, settings, tmp_path, client):
+def ambiguous_vendor_document(settings, tmp_path):
+    """A cover whose identified vendors conflict, as the attempt recorded it."""
     install(settings, tmp_path, plugin_source())
     first, _ = configure_vendor()
     second = Vendor.objects.create(name="Synthetic Second Utility", slug="second-utility")
-    VendorIssuerIdentifier.objects.create(vendor=second, kind="vat", value="SE000000999904")
+    identifier = VendorIssuerIdentifier.objects.create(
+        vendor=second, kind="vat", value="SE000000999904"
+    )
     cover = [*pages()[0], f"VAT-nr: {ISSUER}", "VAT-nr: SE000000999904"]
     document, attempt, _ = upload(tmp_path, [cover], issuer=None)
+    return document, attempt, first, identifier
+
+
+def test_recorded_routing_panel_reports_the_recorded_miss_and_the_current_mappings(
+    reviewer, settings, tmp_path, client
+):
+    document, attempt, first, _ = ambiguous_vendor_document(settings, tmp_path)
 
     body = panel(client.get(f"/documents/{document.pk}/"))
 
     assert attempt.error == "Vendor identification is ambiguous."
-    assert "Ambiguous vendor identification" in body
+    assert "No vendor was recognized at extraction time" in body
+    assert "Today these identifiers belong to" in body
     assert reverse("admin:bills_vendor_change", args=[first.pk]) in body
-    assert reverse("admin:bills_vendor_change", args=[second.pk]) in body
+    assert "Remove the duplicate mapping" in body
+    assert reverse("admin:bills_vendor_add") not in body
+
+
+def test_recorded_routing_panel_does_not_offer_a_vendor_that_now_exists(
+    reviewer, settings, tmp_path, client
+):
+    # The conflict is resolved after the attempt was recorded: the panel states the
+    # recorded miss and the mapping as it stands, and never invites a second vendor.
+    document, _, first, identifier = ambiguous_vendor_document(settings, tmp_path)
+    identifier.delete()
+
+    body = panel(client.get(f"/documents/{document.pk}/"))
+
+    assert "No vendor was recognized at extraction time" in body
+    assert reverse("admin:bills_vendor_change", args=[first.pk]) in body
+    assert "Select the invoice format on that vendor." in body
+    assert "Remove the duplicate mapping" not in body
     assert reverse("admin:bills_vendor_add") not in body
 
 
@@ -501,6 +532,17 @@ def test_bulk_reparse_skips_a_manual_entry(reviewer, client):
 
     assert document.extractions.count() == 0
     assert "manual entries have no original PDF" in response.content.decode()
+
+
+def test_bulk_reparse_refuses_an_id_outside_the_column_range(reviewer, client):
+    response = client.post(
+        reverse("bills:reparse_documents"),
+        {"documents": [str(2**63)], f"revision_{2**63}": "0"},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert "The selection is invalid; reload the documents list." in response.content.decode()
 
 
 def test_bulk_reparse_refuses_more_than_twenty_five_documents(reviewer, client):

@@ -249,11 +249,12 @@ def _routing_plugin_errors(value):
 
 
 def _identifier_vendors(identifiers):
-    """The vendors whose issuer identifiers the invoice actually printed.
+    """The vendors whose identifiers match today, as an aid beside the recorded outcome.
 
-    Recognition leaves the vendor empty both when nothing matches and when the printed
-    identifiers belong to more than one vendor, and only the second case is a mapping to
-    repair: the panel must not offer to create a vendor that already exists.
+    The panel reports what the attempt recorded: no vendor was recognized. What those
+    identifiers map to now is a different question, and asking it of the attempt would
+    claim history the attempt does not carry. A conflict resolved after the fact must not
+    resurrect a "create the vendor" link for a vendor that already exists.
     """
     if not identifiers:
         return []
@@ -306,8 +307,9 @@ def recorded_routing(attempt):
         "vendor_add_url": (
             reverse("admin:bills_vendor_add") if vendor is None and not identifier_vendors else ""
         ),
+        # Current mappings only: the attempt recorded that no vendor was recognized, and a
+        # conflict resolved since then must not be reported as if it never happened.
         "identifier_vendors": identifier_vendors,
-        "ambiguous_vendor": vendor is None and len(identifier_vendors) > 1,
         "identifiers": identifiers,
         "identifiers_shown": len(identifiers),
         "identifiers_total": (

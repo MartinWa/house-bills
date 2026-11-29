@@ -260,9 +260,13 @@ loaded, a document deleted since the page loaded, or an original that is unavail
 Manual entries are skipped. The write is the same action as **Re-parse document**, with the
 same access policy, and it retains approved values and earlier attempts.
 
-Writing and installing a parser file still needs file access: no page loads, reloads or
-executes parser code, so the browser is one restart behind the author's editor and the
-commands above stay the fast path.
+Writing and installing a parser file still needs file access: no page uploads, edits,
+reloads or runs a parser file, so the browser is one restart behind the author's editor and
+the commands above stay the fast path. The parser set is loaded lazily, by the first request
+that needs it — the health notice, the documents list's parser column, `/parsers/` or an
+upload — under the registry's build lock, so a cold worker pays for discovery once. No
+request ever resets or replaces that set, which is why a file changed on disk still needs a
+restart before any page or re-parse sees it.
 
 The page never shows the parser directory, a filesystem path, exception text or invoice
 values. Display helpers live in `bills/parser_profiles.py` and `bills/parser_health.py`,
