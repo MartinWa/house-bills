@@ -203,6 +203,10 @@ This is an operator deployment action with the trust model in
 [SECURITY.md](../SECURITY.md): parser code runs with application privileges. There is no
 upload, source editor or automatic update path. Without a parser directory the
 application still runs and stores every upload as an unsupported review proposal.
+Parsers are authored and tested outside the deployment, as
+[parser authoring](parser-authoring.md#the-local-loop) describes, and installed by
+redeploying the directory; a change reaches the application only after a worker restart
+plus an explicit re-parse, gated by `python manage.py parsers --check`.
 
 Add the override and point it at an existing host directory outside `APP_DATA_PATH`,
 after copying the reviewed files you want to install:
