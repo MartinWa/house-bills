@@ -43,7 +43,7 @@ def extraction_source(attempt):
 
 MAX_EVIDENCE_ROWS = 100
 MAX_EVIDENCE_TEXT = 200
-MAX_EVIDENCE_COORD = 10000
+MAX_EVIDENCE_COORD_TEXT = 12
 
 
 def _evidence_page(value):
@@ -51,13 +51,30 @@ def _evidence_page(value):
     return value if type(value) is int else None
 
 
-def _evidence_bbox(value):
-    """The recorded box as a display value, or empty unless it is four page coordinates.
+def _evidence_coordinate(value):
+    """One recorded coordinate, at the precision the reader recorded it.
 
-    A stored row is JSON from a field this view did not write, so a hand-edited or
-    legacy row may hold anything. The reader only records finite page coordinates, and
-    a box outside the printable page carries no meaning to the author reading it: an
-    unbounded float would otherwise put a 300-digit cell on the page.
+    Compact rather than rounded: three decimals are the reader's own rounding, trailing
+    zeros are dropped, and only a value too wide for the column falls back to six
+    significant digits, which bounds the cell without inventing a different number.
+    """
+    try:
+        number = float(value)
+    except OverflowError:
+        return ""
+    if not math.isfinite(number):
+        return ""
+    text = f"{number:.3f}".rstrip("0").rstrip(".")
+    return text if len(text) <= MAX_EVIDENCE_COORD_TEXT else f"{number:.6g}"
+
+
+def _evidence_bbox(value):
+    """The recorded box as one display value, or empty unless it is four finite numbers.
+
+    The box is held to the candidate contract and nothing stricter: any four finite
+    numbers are the box that was recorded, so the evidence view never discards a box the
+    application accepted. A row is JSON from a field this view did not write, so a
+    hand-edited or legacy row may also hold a bool, a string or a non-finite number.
     """
     if not isinstance(value, list) or len(value) != 4:
         return ""
@@ -65,40 +82,48 @@ def _evidence_bbox(value):
     for number in value:
         if type(number) not in (int, float):
             return ""
-        try:
-            number = float(number)
-        except OverflowError:
+        coordinate = _evidence_coordinate(number)
+        if not coordinate:
             return ""
-        if not math.isfinite(number) or not 0 <= number <= MAX_EVIDENCE_COORD:
-            return ""
-        parts.append(f"{number:.1f}")
+        parts.append(coordinate)
     return ", ".join(parts)
+
+
+def _evidence_text(value):
+    """The recorded line as a bounded excerpt that keeps its own spacing.
+
+    Authors read these lines to write patterns against them, so the spacing has to be
+    the spacing the parser saw; only characters that are neither printable nor
+    whitespace are replaced, and the cell renders the rest with `white-space: pre-wrap`.
+    """
+    if not isinstance(value, str):
+        return ""
+    excerpt = "".join(
+        character if character.isprintable() or character.isspace() else " " for character in value
+    )
+    return excerpt[:MAX_EVIDENCE_TEXT]
 
 
 def _evidence_row(row):
     return {
         "page": _evidence_page(row.get("page")),
         "bbox": _evidence_bbox(row.get("bbox")),
-        "text": parser_profiles.bounded(row.get("text"), MAX_EVIDENCE_TEXT),
+        "text": _evidence_text(row.get("text")),
     }
 
 
 def stored_evidence(attempt):
     """The bounded lines an attempt recorded, or None when there is no attempt.
 
-    The cap is applied before a row is formatted: `page_evidence` holds the whole PDF,
-    so a document with thousands of recorded lines must not cost a pass over all of
-    them to render the first hundred.
+    The cap is applied before a row is formatted, and the count is the stored entry
+    count: `page_evidence` holds the whole PDF, so rendering the first hundred lines of
+    a long document must not cost a pass over the whole field.
     """
     if attempt is None:
         return None
     evidence = attempt.page_evidence if isinstance(attempt.page_evidence, list) else []
     rows = [_evidence_row(row) for row in evidence[:MAX_EVIDENCE_ROWS] if isinstance(row, dict)]
-    return {
-        "rows": rows,
-        "shown": len(rows),
-        "total": sum(1 for row in evidence if isinstance(row, dict)),
-    }
+    return {"rows": rows, "shown": len(rows), "total": len(evidence)}
 
 
 def load_errors(errors):

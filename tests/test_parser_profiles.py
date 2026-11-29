@@ -363,31 +363,56 @@ def test_stored_evidence_bounds_the_text_and_drops_malformed_rows():
         ]
     )
     evidence = presentation.stored_evidence(attempt)
-    assert (evidence["shown"], evidence["total"]) == (2, 2)
+    # The count is the stored entry count, so rendering never walks the whole field.
+    assert (evidence["shown"], evidence["total"]) == (2, 3)
     first, second = evidence["rows"]
     assert first["text"] == "x" * presentation.MAX_EVIDENCE_TEXT
     assert first["page"] is None
     assert first["bbox"] == ""
     assert (second["page"], second["bbox"], second["text"]) == (
         2,
-        "0.0, 0.0, 1.0, 1.0",
+        "0, 0, 1, 1",
         "Second line",
     )
     assert presentation.stored_evidence(None) is None
-    # A recorded row is JSON this view did not write, so no box may raise or print a
-    # value that is not a page coordinate.
+
+
+def test_stored_evidence_keeps_the_box_and_spacing_the_reader_recorded():
+    # The reader rounds to three decimals; the view shows what it recorded, and a
+    # coordinate too wide to print falls back to a bounded form instead of a new value.
+    assert (
+        presentation.stored_evidence(
+            SimpleNamespace(
+                page_evidence=[{"page": 1, "bbox": [12.3456, 0, 1000.5, 1.25], "text": "line"}]
+            )
+        )["rows"][0]["bbox"]
+        == "12.346, 0, 1000.5, 1.25"
+    )
+    boxes = (
+        ([-1, 0, 1, 1], "-1, 0, 1, 1"),
+        ([1e308, 0, 1, 1], "1e+308, 0, 1, 1"),
+    )
+    for bbox, expected in boxes:
+        recorded = SimpleNamespace(page_evidence=[{"page": 1, "bbox": bbox, "text": "line"}])
+        assert presentation.stored_evidence(recorded)["rows"][0]["bbox"] == expected
+    # A row is JSON this view did not write, so no box may raise or print a non-number.
     for bbox in (
         [True, 0, 1, 1],
         [float("nan"), 0, 1, 1],
         [float("inf"), 0, 1, 1],
         [10**400, 0, 1, 1],
-        [1e308, 0, 1, 1],
-        [-1, 0, 1, 1],
         [0, 0, 1],
         None,
     ):
         hostile = SimpleNamespace(page_evidence=[{"page": 1, "bbox": bbox, "text": "line"}])
         assert presentation.stored_evidence(hostile)["rows"][0]["bbox"] == ""
+    # Spacing reaches the author as recorded: a collapsed run of spaces would make a
+    # pattern look wrong when the parser is right.
+    spaced = "Belopp     1 000,00\u00a0kr\x07"
+    recorded = SimpleNamespace(page_evidence=[{"page": 1, "bbox": [0, 0, 1, 1], "text": spaced}])
+    assert (
+        presentation.stored_evidence(recorded)["rows"][0]["text"] == "Belopp     1 000,00\u00a0kr "
+    )
 
 
 def test_review_shows_the_profile_and_is_not_blocked_by_a_mismatch(

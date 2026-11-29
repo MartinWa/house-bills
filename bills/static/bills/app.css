@@ -35,6 +35,7 @@ td ul { padding-left: 1rem; margin: 0; }
 .extraction-source, .stored-evidence { margin-top: 1rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; overflow-wrap: anywhere; }
 .extraction-source > summary, .stored-evidence > summary { cursor: pointer; font-weight: 650; }
 .extraction-source dl { margin: .5rem 0; }
+.stored-evidence td { white-space: pre-wrap; }
 .extraction-source dd { overflow-wrap: anywhere; }
 .parser-health-note { color: #60543d; font-size: .9rem; }
 .schedule-details { margin-top: 2rem; padding: 1rem; border: 1px solid #e1d8c3; border-radius: .65rem; background: #fffaf0; }
