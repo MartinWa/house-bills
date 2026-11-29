@@ -1,10 +1,11 @@
 """Exact display values and semantic differences between approval and extraction."""
 
+import math
 import re
 from datetime import date, timedelta
 
+from . import parser_codes, parser_profiles
 from . import parser_health as parser_health_state
-from . import parser_profiles
 from .categories import CATEGORY_LABELS, subcategory_label
 from .models import Property, Service, Usage, Vendor
 from .parsing import registry
@@ -38,6 +39,79 @@ def extraction_source(attempt):
     else:
         reason, mismatch = PROFILE_NOT_ROUTED, False
     return {**summary, "reason": reason, "mismatch": mismatch}
+
+
+MAX_EVIDENCE_ROWS = 100
+MAX_EVIDENCE_TEXT = 200
+MAX_EVIDENCE_COORD = 10000
+
+
+def _evidence_page(value):
+    """The recorded page number, or None when the row does not carry one."""
+    return value if type(value) is int else None
+
+
+def _evidence_bbox(value):
+    """The recorded box as a display value, or empty unless it is four page coordinates.
+
+    A stored row is JSON from a field this view did not write, so a hand-edited or
+    legacy row may hold anything. The reader only records finite page coordinates, and
+    a box outside the printable page carries no meaning to the author reading it: an
+    unbounded float would otherwise put a 300-digit cell on the page.
+    """
+    if not isinstance(value, list) or len(value) != 4:
+        return ""
+    parts = []
+    for number in value:
+        if type(number) not in (int, float):
+            return ""
+        try:
+            number = float(number)
+        except OverflowError:
+            return ""
+        if not math.isfinite(number) or not 0 <= number <= MAX_EVIDENCE_COORD:
+            return ""
+        parts.append(f"{number:.1f}")
+    return ", ".join(parts)
+
+
+def _evidence_row(row):
+    return {
+        "page": _evidence_page(row.get("page")),
+        "bbox": _evidence_bbox(row.get("bbox")),
+        "text": parser_profiles.bounded(row.get("text"), MAX_EVIDENCE_TEXT),
+    }
+
+
+def stored_evidence(attempt):
+    """The bounded lines an attempt recorded, or None when there is no attempt.
+
+    The cap is applied before a row is formatted: `page_evidence` holds the whole PDF,
+    so a document with thousands of recorded lines must not cost a pass over all of
+    them to render the first hundred.
+    """
+    if attempt is None:
+        return None
+    evidence = attempt.page_evidence if isinstance(attempt.page_evidence, list) else []
+    rows = [_evidence_row(row) for row in evidence[:MAX_EVIDENCE_ROWS] if isinstance(row, dict)]
+    return {
+        "rows": rows,
+        "shown": len(rows),
+        "total": sum(1 for row in evidence if isinstance(row, dict)),
+    }
+
+
+def load_errors(errors):
+    """Each recorded load error with the authored cause and fix from the loader's code table."""
+    return [
+        {
+            "filename": row["filename"],
+            "code": row["code"],
+            "cause": parser_codes.cause(row["code"]),
+            "fix": parser_codes.fix(row["code"]),
+        }
+        for row in errors
+    ]
 
 
 def parser_health():

@@ -25,8 +25,17 @@
   </section>
   <section aria-labelledby="load-errors-heading">
     <h3 id="load-errors-heading">Load errors</h3>
-    {% if health.errors %}
-      <ul class="parser-errors">{% for error in health.errors %}<li>{{ error.filename|default:"directory" }}: {{ error.code }}</li>{% endfor %}</ul>
+    {% if load_errors %}
+      <div class="table-scroll"><table class="parser-errors">
+        <thead><tr><th scope="col">File</th><th scope="col">Cause</th><th scope="col">Fix</th></tr></thead>
+        <tbody>{% for error in load_errors %}
+          <tr>
+            <td>{{ error.filename|default:"directory" }}: {{ error.code }}</td>
+            <td>{{ error.cause|default:"—" }}</td>
+            <td>{{ error.fix|default:"—" }}</td>
+          </tr>
+        {% endfor %}</tbody>
+      </table></div>
     {% else %}<p>No load errors.</p>{% endif %}
   </section>
   <section aria-labelledby="missing-formats-heading">

@@ -317,7 +317,7 @@ nor invalidate a proposal already recorded.
 | 1 | Upload the PDF as usual; it lands in **Needs review** with an unsupported-layout or unknown-vendor reason. | upload form |
 | 2 | Read what that attempt recorded: **Extraction source** on the document page, and the installed set with its load errors. | document page, `/parsers/` |
 | 3 | Set `HOUSE_BILLS_DEV_PARSER_PLUGINS` to an ignored authoring directory, copy the closest example there, rename the module and reset `FAMILY`, `VERSION` and `REVISION`. | `docs/examples/parsers/` into `private/parsers/` |
-| 4 | Read the evidence: every line the run read, with page, box and text. | `python manage.py parser_try --document <id> --lines` |
+| 4 | Read the evidence: every line the run read, with page, box and text, and — for staff — the first 100 of the same lines as the attempt recorded them, in the **Stored page evidence** disclosure on the document page. | `python manage.py parser_try --document <id> --lines` |
 | 5 | Fill in `matches` and `parse`, re-running after each edit to read the recorded attempt, matches, routing, candidate and issues. | `python manage.py parser_try --document <id>` |
 | 6 | Publish for the serving worker, then confirm the load. | restart the service, `python manage.py parsers --check` |
 | 7 | Create the vendor, enter its organization and VAT identifiers **normalized** (`5560000000`, `SE556000000001`) and tick the new invoice format. | Administration, **Vendor identification** and the vendor form |
@@ -502,7 +502,7 @@ The loader reports what it rejected with a bounded code: for a file, its name an
 word, with no exception text, no path and no source line, and one code alone when the whole
 directory failed. The same code reaches the `parsers` command, the `/parsers/` page and an
 attempt's recorded routing. Each code below carries the cause and the fix the application
-shows for it.
+shows for it, and the `/parsers/` page renders both beside the code it rejected.
 
 A file rejected while loading:
 

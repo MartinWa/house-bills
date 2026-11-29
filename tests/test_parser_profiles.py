@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.utils.html import escape
 
-from bills import parser_authoring, parser_health, parser_profiles
+from bills import parser_authoring, parser_codes, parser_health, parser_profiles, presentation
 from bills.models import Document, Property, Vendor, VendorLayoutFamily
 from bills.parsing import plugins, registry
 from bills.parsing.plugins import MAX_PLUGIN_FILES
@@ -291,6 +292,104 @@ def test_document_page_shows_the_profile_for_a_failed_attempt(client, reviewer, 
     assert "Matches the installed parser." in body
 
 
+def test_document_page_shows_the_stored_evidence_to_staff(client, reviewer, settings, tmp_path):
+    install(settings, tmp_path, plugin_source())
+    configure_vendor()
+    document, attempt, _ = upload(tmp_path, pages())
+    body = client.get(f"/documents/{document.pk}/").content.decode()
+    first = attempt.page_evidence[0]
+    assert "Stored page evidence" in body
+    assert "Recorded at extraction time" in body
+    assert '<th scope="col">Page</th>' in body
+    assert '<th scope="col">Box</th>' in body
+    assert '<th scope="col">Text</th>' in body
+    assert first["text"] in body
+    assert f"<td>{first['page']}</td>" in body
+    assert "Showing " not in body
+
+
+def test_stored_evidence_shows_the_first_hundred_of_the_recorded_lines(client, reviewer):
+    document = Document.objects.create(sha256="4" * 64, original_filename="evidence.pdf")
+    record_extraction(
+        document.pk,
+        layout_family="layout_01",
+        layout_version="v1",
+        parser_revision="12",
+        page_evidence=[
+            {"page": 1, "bbox": [0, 0, 1, 1], "text": f"Recorded line {index}"}
+            for index in range(1, 251)
+        ],
+    )
+    body = client.get(f"/documents/{document.pk}/").content.decode()
+    assert "Showing 100 of 250 lines." in body
+    assert "Recorded line 100" in body
+    assert "Recorded line 101" not in body
+
+
+def test_document_page_reports_an_attempt_that_recorded_no_evidence(client, reviewer):
+    document = Document.objects.create(sha256="5" * 64, original_filename="empty-evidence.pdf")
+    record_extraction(
+        document.pk,
+        layout_family="layout_01",
+        layout_version="v1",
+        parser_revision="12",
+        page_evidence=[],
+    )
+    body = client.get(f"/documents/{document.pk}/").content.decode()
+    assert "No evidence recorded; re-parse" in body
+
+
+def test_document_page_hides_the_stored_evidence_from_a_non_staff_user(
+    client, reviewer, settings, tmp_path, django_user_model
+):
+    install(settings, tmp_path, plugin_source())
+    configure_vendor()
+    document, attempt, _ = upload(tmp_path, pages())
+    client.force_login(django_user_model.objects.create_user("synthetic-plain-evidence-viewer"))
+    response = client.get(f"/documents/{document.pk}/")
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert "Stored page evidence" not in body
+    assert attempt.page_evidence[0]["text"] not in body
+    assert "Extraction source" in body
+
+
+def test_stored_evidence_bounds_the_text_and_drops_malformed_rows():
+    attempt = SimpleNamespace(
+        page_evidence=[
+            {"page": "1", "bbox": "not a box", "text": "x" * 300},
+            "not a recorded row",
+            {"page": 2, "bbox": [0, 0, 1, 1], "text": "Second line"},
+        ]
+    )
+    evidence = presentation.stored_evidence(attempt)
+    assert (evidence["shown"], evidence["total"]) == (2, 2)
+    first, second = evidence["rows"]
+    assert first["text"] == "x" * presentation.MAX_EVIDENCE_TEXT
+    assert first["page"] is None
+    assert first["bbox"] == ""
+    assert (second["page"], second["bbox"], second["text"]) == (
+        2,
+        "0.0, 0.0, 1.0, 1.0",
+        "Second line",
+    )
+    assert presentation.stored_evidence(None) is None
+    # A recorded row is JSON this view did not write, so no box may raise or print a
+    # value that is not a page coordinate.
+    for bbox in (
+        [True, 0, 1, 1],
+        [float("nan"), 0, 1, 1],
+        [float("inf"), 0, 1, 1],
+        [10**400, 0, 1, 1],
+        [1e308, 0, 1, 1],
+        [-1, 0, 1, 1],
+        [0, 0, 1],
+        None,
+    ):
+        hostile = SimpleNamespace(page_evidence=[{"page": 1, "bbox": bbox, "text": "line"}])
+        assert presentation.stored_evidence(hostile)["rows"][0]["bbox"] == ""
+
+
 def test_review_shows_the_profile_and_is_not_blocked_by_a_mismatch(
     client, reviewer, settings, tmp_path
 ):
@@ -399,6 +498,9 @@ def test_parser_entry_point_exceptions_never_reach_output(
     document, attempt, _ = upload(tmp_path, pages())
     body = client.get(f"/documents/{document.pk}/").content.decode()
     assert SECRET not in body
+    # The staff disclosure is what makes the recorded lines readable; the sentinel is
+    # not among them, because the loader records a bounded code instead.
+    assert "Recorded at extraction time" in body
     output = io.StringIO()
     call_command("parsers", stdout=output)
     assert SECRET not in output.getvalue()
@@ -464,7 +566,25 @@ def test_parsers_page_renders_a_directory_level_error_row(client, reviewer, sett
     registry.reset()
     response = client.get("/parsers/")
     assert response.status_code == 200
-    assert "directory: directory_missing" in response.content.decode()
+    body = response.content.decode()
+    assert "directory: directory_missing" in body
+    cause, fix = parser_codes.LOAD_CODES["directory_missing"]
+    assert cause in body
+    assert fix in body
+
+
+def test_parsers_page_explains_a_rejected_file_with_its_cause_and_fix(
+    client, reviewer, settings, tmp_path
+):
+    directory = install_examples(settings, tmp_path)
+    (directory / "broken.py").write_text("raise RuntimeError('synthetic')\n", encoding="utf-8")
+    registry.reset()
+    body = client.get("/parsers/").content.decode()
+    cause, fix = parser_codes.LOAD_CODES["import_failed"]
+    assert "broken.py: import_failed" in body
+    # The authored text is rendered through autoescaping, and the fix carries an apostrophe.
+    assert escape(cause) in body
+    assert escape(fix) in body
 
 
 def test_parsers_page_requires_a_staff_session(client, django_user_model):

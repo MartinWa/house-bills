@@ -25,6 +25,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
     assert((await response).status() === status, `Unexpected save status for ${name}`);
     await target.waitForLoadState("domcontentloaded");
   };
+  const signIn = async (username, password) => { await page.getByLabel("Username").fill(username); await page.getByLabel("Password").fill(password); await submit("Sign in"); };
   const openReview = async () => {
     await page.getByRole("link", { name: "Open document", exact: true }).click();
     await page.getByRole("link", { name: "Review invoice", exact: true }).click();
@@ -53,9 +54,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert(!await updateIndicator.isVisible(), "Login shows an update indicator");
   assert(!await releaseLink.getAttribute("data-release-status-url"), "Login enables update checks");
   assert(releaseStatusRequests === 0, "Login requested release status");
-  await page.getByLabel("Username").fill("synthetic-browser-reviewer");
-  await page.getByLabel("Password").fill("synthetic-browser-password");
-  await submit("Sign in");
+  await signIn("synthetic-browser-reviewer", "synthetic-browser-password");
   assert(new URL(page.url()).pathname === "/invoices/", "Sign-in did not open Invoices");
   if (await releaseLink.getAttribute("data-release-status-url")) {
     // The container runner uses a synthetic stable version; CLI development runs may skip checks.
@@ -88,6 +87,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await text("broken.py: import_failed");
   // Same fixture name as tools/run_browser.py; it is the longest reportable filename.
   await text(`rejected_${"x".repeat(60)}.py: import_failed`);
+  assert((await page.locator("table.parser-errors").innerText()).includes("Run the file's own code to see the error"), "Parser page lost the authored fix for a code");
   await text("Every configured vendor format has an installed parser.");
   assert(!(await page.locator("main").innerText()).includes("/app/docs/examples/parsers"), "Parser page exposed a filesystem path");
   await page.screenshot({ path: `${artifacts}/parsers-desktop.png`, fullPage: true });
@@ -358,6 +358,35 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert((await extractionSource.innerText()).includes("Matches the installed parser."), "Document source does not name the installed profile");
   assert((await extractionSource.innerText()).includes("layout_02"), "Document source lost the parser family");
   await extractionSource.locator("summary").click();
+  const storedEvidence = page.locator("details.stored-evidence");
+  assert(await storedEvidence.count() === 1, "Document does not show the stored page evidence for staff");
+  assert(!await storedEvidence.evaluate(element => element.open), "Stored page evidence is expanded by default");
+  assert((await storedEvidence.locator("summary").innerText()).trim() === "Stored page evidence", "Stored page evidence has the wrong summary");
+  await storedEvidence.locator("summary").click();
+  assert((await storedEvidence.innerText()).includes("Recorded at extraction time"), "Stored page evidence does not say when the lines were recorded");
+  assert(await storedEvidence.locator("tbody tr").count() > 1, "Stored page evidence shows too few recorded lines");
+  const firstEvidence = storedEvidence.locator("tbody tr").first().locator("td");
+  assert(await firstEvidence.nth(0).innerText() === "1", "The first stored line is not on page 1");
+  assert((await firstEvidence.nth(2).innerText()).trim().length > 0, "The first stored line has no text");
+  await storedEvidence.locator("summary").press("Enter");
+  assert(!await storedEvidence.evaluate(element => element.open), "Stored page evidence cannot be closed with the keyboard");
+  const evidenceUrl = page.url();
+  await page.locator(".user-menu summary").click();
+  await submit("Sign out");
+  await signIn("synthetic-browser-viewer", "synthetic-browser-password");
+  await page.goto(evidenceUrl);
+  assert(new URL(page.url()).pathname === new URL(evidenceUrl).pathname, "The document page did not open for a non-staff user");
+  await text("Status:");
+  assert(await page.getByRole("link", { name: "Review invoice", exact: true }).count() === 1, "A non-staff user lost the review entry point");
+  assert(await page.locator("details.stored-evidence").count() === 0, "Stored page evidence is visible to a non-staff user");
+  assert(await page.locator("details.extraction-source").count() === 1, "A non-staff user lost the extraction source");
+  await page.locator(".user-menu summary").click();
+  await submit("Sign out");
+  await signIn("synthetic-browser-reviewer", "synthetic-browser-password");
+  await page.locator(".user-menu summary").click();
+  assert((await page.locator(".user-menu").innerText()).includes("synthetic-browser-reviewer"), "The staff session was not restored after the non-staff check");
+  await page.keyboard.press("Escape");
+  await page.goto(evidenceUrl);
   const healthNotice = page.locator("#parser-health");
   assert((await healthNotice.innerText()).includes("broken.py: import_failed"), "Document does not show the rejected parser file");
   const extractionHistory = page.locator("details.extraction-history");
@@ -951,5 +980,5 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await submit("Sign out");
   assert(new URL(page.url()).pathname === "/login/", "User-menu sign out did not return to sign in");
   assert(errors.length === 0, `Browser script errors: ${errors.join(", ")}`);
-  return "Configuration, upload, duplicates, validation, manual entry, approval, correction, stale saves, re-parsing, invoice folders, document deletion and re-upload, reporting sources/totals/filters, mobile layout and private source checks passed.";
+  return "Configuration, upload, duplicates, validation, manual entry, approval, correction, stale saves, re-parsing, invoice folders, document deletion and re-upload, reporting sources/totals/filters, stored page evidence for staff only, mobile layout and private source checks passed.";
 }

@@ -25,6 +25,9 @@ def main():
     get_user_model().objects.create_superuser(
         "synthetic-browser-reviewer", password="synthetic-browser-password"
     )
+    get_user_model().objects.create_user(
+        "synthetic-browser-viewer", password="synthetic-browser-password"
+    )
     fixtures = (
         Path(os.environ.get("HOUSE_BILLS_BROWSER_ARTIFACT_DIR", ".playwright-cli")) / "fixtures"
     )
