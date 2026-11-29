@@ -218,6 +218,49 @@ the cleanup action. The command line stays the deployment gate:
 changing files requires a container restart and an explicit re-parse. A staff check
 redirects non-staff to the admin sign-in.
 
+The page also names the parser directory's state without its path: **tracked-example** for
+`docs/examples/parsers`, where a parser written is committed and linted by CI, **operator
+directory** for any configured override, and **unconfigured** when the setting is empty.
+Below it the page states the gate itself: the host implementation digest is available, no
+file was rejected and every configured vendor format has an installed parser. The gate is
+read from the registry the worker already built, because `parsers --check` resets it and a
+page must not change routing under a running upload.
+
+**Document** also shows a staff-only **Recorded routing** disclosure beside **Extraction
+source**. It reports what that attempt recorded, and only that: the set is bounded by the
+invoice formats the application considered, so it never claims what another installed
+parser would do with the file. It names the vendor recognition or **Unknown vendor** with
+the issuer identifiers that were found, and links into the admin vendor form so the vendor
+can be created. It states the format selected on the vendor against the formats
+considered: when a vendor was recognized and selects none, the panel says **No format
+selected on this vendor, so no parser was run** and links to that vendor, which is the
+trap that otherwise leaves an attempt with no matches and no reason. Every recorded match
+is listed with its file and marked **Selected** or **Matched but not selected**, so the
+ambiguous case is visible without a terminal. The matcher failures recorded on the attempt
+are listed with the cause and fix for their code, and so are the parser-directory errors
+recorded at that moment. The plugin-set and host-implementation prefixes are shown last, so
+an attempt can be compared with `/parsers/`. Attempts recorded before routing was stored
+show a re-parse note instead.
+
+**Documents** adds a **Parser** column, a **Stale** filter link and **Re-parse selected**.
+The column reports the recorded state of each row's latest attempt, read in one query for
+the page: **Current**, **Stale**, **Not recorded**, **Not routed**, or an em dash for a
+document with no attempt. **Stale** means the recorded parser is no longer the loaded one:
+it is not installed, or its revision, source, shared code or host implementation changed.
+Neither **Not recorded** nor **Not routed** is stale. The **Stale** link selects the same
+set and deliberately clears the default **Needs attention** filter, because a parser change
+invalidates approved and done documents that the default would hide; it is a link rather
+than a filter field so that the default cannot travel with it. Selecting rows and
+choosing **Re-parse selected** re-parses up to 25 documents in one submit, each with the
+extraction revision the page rendered, and reports one outcome per row: a new extraction,
+a review opened elsewhere since the page loaded, or an original that is unavailable.
+Manual entries are skipped. The write is the same action as **Re-parse document**, with the
+same access policy, and it retains approved values and earlier attempts.
+
+Writing and installing a parser file still needs file access: no page loads, reloads or
+executes parser code, so the browser is one restart behind the author's editor and the
+commands above stay the fast path.
+
 The page never shows the parser directory, a filesystem path, exception text or invoice
 values. Display helpers live in `bills/parser_profiles.py` and `bills/parser_health.py`,
 outside `bills/parsing/`, because every source file there feeds the host implementation

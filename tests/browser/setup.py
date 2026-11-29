@@ -9,6 +9,32 @@ from tests.current_formats import chart_supply, cover_supply, monthly_network, q
 from tests.synthetic import multi_service, shared_supply, write_pdf
 
 
+def prepare_stale_document(path):
+    """A document whose latest attempt a parser change really invalidated.
+
+    A browser session cannot install a parser file, so the harness records the attempt
+    the way the previous revision would have: the same parser, a retired revision. The
+    documents list, the stale filter and bulk re-parse then have a row to act on, and a
+    re-parse is what clears it.
+    """
+    from bills import storage
+    from bills.services import record_extraction
+
+    with path.open("rb") as handle:
+        document, _ = storage.ingest_pdf(handle, filename="stale.pdf")
+    attempt = document.extractions.latest("revision")
+    routing = attempt.candidate["routing"]
+    retired = {**routing["selected_parser"], "revision": "retired"}
+    record_extraction(
+        document.pk,
+        layout_family=attempt.layout_family,
+        layout_version=attempt.layout_version,
+        parser_revision="retired",
+        routing={**routing, "selected_parser": retired, "layout_matches": [retired]},
+        needs_review=True,
+    )
+
+
 def main():
     if os.environ.get("HOUSE_BILLS_BROWSER_CHECK") != "true":
         raise RuntimeError("Use HOUSE_BILLS_BROWSER_CHECK=true on isolated browser-check storage.")
@@ -61,6 +87,13 @@ def main():
         pages = factory()
         pages[0].append("VAT-nr SE000000999901")
         write_pdf(fixtures / filename, pages)
+    stale_pages = [
+        [line.replace("880003", "880004") if isinstance(line, str) else line for line in page]
+        for page in shared_supply()
+    ]
+    stale_pages[0].append("VAT-nr SE000000999901")
+    write_pdf(fixtures / "stale.pdf", stale_pages)
+    prepare_stale_document(fixtures / "stale.pdf")
     print("Fresh browser-check user and synthetic PDFs prepared.")
 
 

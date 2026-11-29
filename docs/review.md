@@ -144,7 +144,11 @@ so the current document can be checked before deletion.
 After changing configuration or installing a parser update, choose **Re-parse document**
 on a selected document. Parsing appends a proposal and retains approved values. For an
 approved invoice, **Proposed differences** shows changed headers, identifiers,
-allocation totals/periods and consumption.
+allocation totals/periods and consumption. The **Documents** list marks the documents a
+parser change invalidated, and **Re-parse selected** repeats the same action over the
+selected rows, one outcome per document. Both entry points share one access policy: any
+signed-in user who may open a document may re-parse it, and neither loads or reloads
+parser code.
 Vendor and property labels include their unique slugs to distinguish records with
 the same name.
 

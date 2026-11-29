@@ -13,17 +13,25 @@
     <p role="status" data-upload-status></p>
   </form>
   {% include "bills/_filters.html" with clear_url="bills:documents" %}
-  <div class="table-scroll"><table>
-    <thead><tr><th scope="col">Document</th><th scope="col">Uploaded</th><th scope="col">Status</th></tr></thead>
-    <tbody>
-      {% for document in page %}
-        <tr>
-          <td class="document-name"><a href="{% url 'bills:document' document.pk %}">{{ document.display_name }}</a>{% if document.source == 'manual' %} <span class="status status-manual">Manual entry</span>{% endif %}</td>
-          <td>{{ document.created_at|date:"Y-m-d H:i" }}</td>
-          <td><span class="status status-{{ document.state }}">{{ document.get_state_display }}</span>{% if document.storage_needs_attention %}<small><span class="status status-failed">{% if document.storage_state == 'failed' %}Storage failed{% else %}Storage needs attention{% endif %}</span></small>{% endif %}</td>
-        </tr>
-      {% empty %}<tr><td colspan="3">{% if attention_only %}No documents need attention. <a href="{% url 'bills:documents' %}?processing=">View all documents</a>.{% else %}No documents match these filters.{% endif %}</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
+  <p class="parser-filter">{% if parser_stale %}<a href="{% url 'bills:documents' %}?processing=">Show every parser state</a>{% else %}<a href="{% url 'bills:documents' %}?parser=stale">Only documents a parser change invalidated</a>{% endif %}</p>
+  <form class="bulk-reparse" method="post" action="{% url 'bills:reparse_documents' %}">
+    {% csrf_token %}
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col"><span class="visually-hidden">Select</span></th><th scope="col">Document</th><th scope="col">Uploaded</th><th scope="col">Status</th><th scope="col">Parser</th></tr></thead>
+      <tbody>
+        {% for document in page %}
+          <tr>
+            <td><input type="checkbox" name="documents" value="{{ document.pk }}" aria-label="Select {{ document.display_name }}"><input type="hidden" name="revision_{{ document.pk }}" value="{{ document.extraction_revision }}"></td>
+            <td class="document-name"><a href="{% url 'bills:document' document.pk %}">{{ document.display_name }}</a>{% if document.source == 'manual' %} <span class="status status-manual">Manual entry</span>{% endif %}</td>
+            <td>{{ document.created_at|date:"Y-m-d H:i" }}</td>
+            <td><span class="status status-{{ document.state }}">{{ document.get_state_display }}</span>{% if document.storage_needs_attention %}<small><span class="status status-failed">{% if document.storage_state == 'failed' %}Storage failed{% else %}Storage needs attention{% endif %}</span></small>{% endif %}</td>
+            <td>{% if not document.parser_state %}—{% elif document.parser_state.stale %}<span class="status status-stale" title="{{ document.parser_state.title }}">{{ document.parser_state.label }}</span>{% else %}<span title="{{ document.parser_state.title }}">{{ document.parser_state.label }}</span>{% endif %}</td>
+          </tr>
+        {% empty %}<tr><td colspan="5">{% if attention_only %}No documents need attention. <a href="{% url 'bills:documents' %}?processing=">View all documents</a>.{% else %}No documents match these filters.{% endif %}</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    <button type="submit">Re-parse selected</button>
+    <p class="parser-health-note">Re-parsing appends a proposal and retains approved values; a row whose extraction moved since this page loaded is skipped. At most {{ bulk_limit }} documents per submit.</p>
+  </form>
   {% include "bills/_pagination.html" %}
 {% endblock %}

@@ -332,6 +332,47 @@ class ReparseForm(forms.Form):
     extraction_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
 
+class BulkReparseForm(forms.Form):
+    """Re-parse the selected documents, carrying one hidden revision per selected row.
+
+    The revision has to travel in the form: reading it when the POST arrives would make
+    the guard a no-op and let a re-parse overwrite a review opened in another tab.
+    """
+
+    MAX_DOCUMENTS = 25
+    documents = forms.ModelMultipleChoiceField(
+        queryset=Document.objects.all(),
+        widget=forms.MultipleHiddenInput,
+        error_messages={"required": "Select at least one document to re-parse."},
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        keys = self.data.getlist(self.add_prefix("documents")) if self.is_bound else []
+        for key in list(dict.fromkeys(keys))[: self.MAX_DOCUMENTS + 1]:
+            self.fields[self.add_prefix(f"revision_{key}")] = forms.IntegerField(
+                min_value=0, widget=forms.HiddenInput
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        documents = cleaned.get("documents")
+        if documents is None:
+            return cleaned
+        if len(documents) > self.MAX_DOCUMENTS:
+            raise ValidationError(
+                f"Re-parse at most {self.MAX_DOCUMENTS} documents at once; narrow the selection."
+            )
+        revisions = {}
+        for document in documents:
+            revision = cleaned.get(f"revision_{document.pk}")
+            if revision is None:
+                raise ValidationError("The selection changed; reload the documents list.")
+            revisions[document.pk] = revision
+        cleaned["revisions"] = revisions
+        return cleaned
+
+
 class DeleteDocumentForm(forms.Form):
     token = forms.CharField(widget=forms.HiddenInput)
 

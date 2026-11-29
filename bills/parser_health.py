@@ -4,6 +4,8 @@ Like `bills.parser_profiles`, this module stays outside `bills.parsing` so that
 rendering health never moves the host implementation digest.
 """
 
+from pathlib import Path
+
 from django.conf import settings
 
 from .models import Vendor, VendorLayoutFamily
@@ -14,6 +16,8 @@ OK = "ok"
 ERRORS = "errors"
 EMPTY = "empty"
 UNCONFIGURED = "unconfigured"
+TRACKED = "tracked"
+OPERATOR = "operator"
 MAX_CODE = 40
 
 
@@ -27,6 +31,26 @@ def _code(value):
 def configured_directory():
     """Whether a parser directory is configured, without exposing its path."""
     return bool(getattr(settings, "HOUSE_BILLS_PARSER_PLUGINS", "") or "")
+
+
+def directory_label():
+    """Which parser directory is configured, named without ever exposing its path.
+
+    The development compose points the directory at the bind-mounted checkout, so a
+    parser authored there lands in the repository and in CI. The label is the only thing
+    the browser says about it: `directory_state` deliberately never reveals the path, and
+    comparing the resolved setting with the tracked example directory keeps it that way.
+    """
+    configured = getattr(settings, "HOUSE_BILLS_PARSER_PLUGINS", "") or ""
+    if not configured:
+        return UNCONFIGURED
+    tracked = Path(getattr(settings, "BASE_DIR", "")) / "docs" / "examples" / "parsers"
+    try:
+        if Path(configured).resolve() == tracked.resolve():
+            return TRACKED
+    except OSError, RuntimeError:
+        return OPERATOR
+    return OPERATOR
 
 
 def directory_state(status):
