@@ -316,13 +316,20 @@ nor invalidate a proposal already recorded.
 | --- | --- | --- |
 | 1 | Upload the PDF as usual; it lands in **Needs review** with an unsupported-layout or unknown-vendor reason. | upload form |
 | 2 | Read what that attempt recorded: **Extraction source** on the document page, and the installed set with its load errors. | document page, `/parsers/` |
-| 3 | Create the vendor and enter its organization and VAT identifiers **normalized**: `5560000000` and `SE556000000001`. | Administration, **Vendor identification** |
-| 4 | Set `HOUSE_BILLS_DEV_PARSER_PLUGINS` to an ignored authoring directory, copy the closest example there, rename the module and reset `FAMILY`, `VERSION` and `REVISION`. | `docs/examples/parsers/` into `private/parsers/` |
-| 5 | Read the evidence: every line the run read, with page, box and text. | `python manage.py parser_try --document <id> --lines` |
-| 6 | Fill in `matches` and `parse`, re-running after each edit to read the recorded attempt, matches, routing, candidate and issues. | `python manage.py parser_try --document <id>` |
-| 7 | Publish for the serving worker, then confirm the load. | restart the service, `python manage.py parsers --check` |
-| 8 | Tick the invoice format on the vendor. | Administration, vendor form |
+| 3 | Set `HOUSE_BILLS_DEV_PARSER_PLUGINS` to an ignored authoring directory, copy the closest example there, rename the module and reset `FAMILY`, `VERSION` and `REVISION`. | `docs/examples/parsers/` into `private/parsers/` |
+| 4 | Read the evidence: every line the run read, with page, box and text. | `python manage.py parser_try --document <id> --lines` |
+| 5 | Fill in `matches` and `parse`, re-running after each edit to read the recorded attempt, matches, routing, candidate and issues. | `python manage.py parser_try --document <id>` |
+| 6 | Publish for the serving worker, then confirm the load. | restart the service, `python manage.py parsers --check` |
+| 7 | Create the vendor, enter its organization and VAT identifiers **normalized** (`5560000000`, `SE556000000001`) and tick the new invoice format. | Administration, **Vendor identification** and the vendor form |
+| 8 | Prove the routing the application will now use: exactly one match, marked routed, with the vendor's format as the selected family. | `python manage.py parser_try --document <id>` |
 | 9 | Re-parse and review; the proposal now names the parser in **Extraction source**. | `python manage.py parse_documents <id>` |
+
+Steps 4 and 5 deliberately run **before** the vendor exists. A recognized vendor with no
+format selected routes nothing, so creating the vendor first would leave step 5 with no
+parser to inspect; with no vendor recognized, every installed family is considered and the
+fallback runs the new `parse()`, which is what makes the candidate readable. Step 8 then
+proves the routing the application will actually use, and a run there is the one that has to
+name exactly one routed match.
 
 ### The vendor changes the structure
 
@@ -338,7 +345,7 @@ nor invalidate a proposal already recorded.
 
 A `docker compose run --rm` process builds a fresh registry each time, so a copied or
 edited file is visible in the next `parser_try` without any restart; only the
-long-running worker needs the restart in step 7 of scenario A and step 6 of scenario B. A
+long-running worker needs the restart in step 6 of scenario A and step 6 of scenario B. A
 revision bump and a new sibling version both need a re-parse before review: the recorded
 attempt describes the code that produced it, and a retained correction is refused until
 the document is re-parsed and reviewed again (see

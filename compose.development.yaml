@@ -34,7 +34,10 @@ services:
     image: house-bills:browser
     init: true
     environment:
-      HOUSE_BILLS_PARSER_PLUGINS: ${HOUSE_BILLS_DEV_PARSER_PLUGINS:-/app/docs/examples/parsers}
+      # Pinned to the shipped examples: the Chromium run copies this directory into its
+      # artifacts and its scenarios expect the reviewed files, so it must not follow a
+      # private authoring directory set for the application service.
+      HOUSE_BILLS_PARSER_PLUGINS: /app/docs/examples/parsers
     volumes:
       - type: bind
         source: .

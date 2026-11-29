@@ -188,7 +188,10 @@ def test_try_records_a_raising_matcher_without_hiding_the_other_parser(settings,
     document, _, _ = upload(tmp_path, pages())
     output, error = run("parser_try", document=[document.pk])
     assert error is None
-    assert rows(output, "failure\t") == ["failure\traising_plugin.py\tmatches\texception"]
+    (row,) = rows(output, "failure\t")
+    fields = row.split("\t")
+    assert fields[:4] == ["failure", "raising_plugin.py", "matches", "exception"]
+    assert fields[4:] == [cause("exception"), fix("exception")]
     assert [match.split("\t")[2] for match in rows(output, "match\t")] == ["plugin_synthetic"]
     assert rows(output, "selected\t") == ["selected\tsynthetic_plugin.py\tplugin_synthetic\tv1\t1"]
     assert "synthetic-matcher" not in output
@@ -406,3 +409,83 @@ def test_explain_leaves_the_registry_cache_and_the_installed_set_untouched(setti
     registry.reset()
     assert f"{plugins.PLUGIN_NAMESPACE}.synthetic_plugin" not in sys.modules
     assert [(parser.FAMILY, parser.VERSION) for parser in registry.parsers()] == before
+
+
+SIBLING_LAYOUT = """\"\"\"Synthetic layout importing a sibling that declares no metadata.\"\"\"
+
+from bills.parsing import api
+
+from .helper import VALUE
+
+API_VERSION = 1
+FAMILY = "plugin_sibling_user"
+VERSION = "v1"
+REVISION = "1"
+
+
+def matches(pages):
+    return VALUE == 1
+
+
+def parse(pages, *, candidate=None):
+    return candidate
+"""
+
+
+def test_explain_reports_a_sibling_the_loader_rejects_instead_of_loading(settings, tmp_path):
+    directory = install(settings, tmp_path, plugin_source())
+    (directory / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (directory / "user_plugin.py").write_text(SIBLING_LAYOUT, encoding="utf-8")
+    output, error = run("parser_explain", "user_plugin.py")
+    assert isinstance(error, CommandError)
+    assert rows(output, "rejected\t") == ["rejected\timport_failed"]
+    assert not rows(output, "loaded\t")
+    registry.reset()
+    rejected = [(error.filename, error.code) for error in registry.status().errors]
+    assert ("user_plugin.py", "import_failed") in rejected
+
+
+def test_try_labels_the_unknown_vendor_fallback_as_routed(settings, tmp_path):
+    install(settings, tmp_path, plugin_source())
+    document, _, _ = upload(tmp_path, pages(), issuer=UNKNOWN_ISSUER)
+    output, error = run("parser_try", document=[document.pk])
+    assert error is None
+    assert [row.split("\t")[-1] for row in rows(output, "match\t")] == ["routed"]
+    assert rows(output, "selected\t")[0].startswith("selected\tsynthetic_plugin.py")
+    assert "fallback routes any match" in rows(output, "warning\t")[0]
+
+
+def test_try_reports_failures_from_the_all_families_pass(settings, tmp_path):
+    raising = "def matches(pages):\n    raise RuntimeError('synthetic-matcher')\n"
+    install(settings, tmp_path, plugin_source())
+    add_parser(settings, tmp_path, "plugin_raising", "raising_plugin.py", extra=raising)
+    configure_vendor()
+    document, _, _ = upload(tmp_path, pages())
+    output, error = run("parser_try", document=[document.pk])
+    assert error is None
+    assert rows(output, "failure\t") == []
+    assert rows(output, "failure-diagnosis\t") == [
+        f"failure-diagnosis\traising_plugin.py\tmatches\texception"
+        f"\t{cause('exception')}\t{fix('exception')}"
+    ]
+
+
+def test_explain_refuses_a_file_discovery_would_never_load(settings, tmp_path):
+    directory = install(settings, tmp_path, plugin_source())
+    (directory / "notes.txt").write_text(plugin_source(), encoding="utf-8")
+    output, error = run("parser_explain", "notes.txt")
+    assert isinstance(error, CommandError)
+    assert "invalid_filename" in str(error)
+
+
+def test_explain_reports_an_unreadable_file_as_unreadable(settings, tmp_path):
+    directory = install(settings, tmp_path, plugin_source())
+    target = directory / "locked.py"
+    target.write_text(plugin_source(family="plugin_locked"), encoding="utf-8")
+    target.chmod(0o000)
+    try:
+        output, error = run("parser_explain", "locked.py")
+    finally:
+        target.chmod(0o600)
+    assert isinstance(error, CommandError)
+    assert rows(output, "rejected\t") == ["rejected\tunreadable"]

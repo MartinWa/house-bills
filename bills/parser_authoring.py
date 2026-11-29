@@ -73,6 +73,7 @@ class SourceTrial:
     directory: str
     plugin_set_digest: str
     host_implementation: str
+    diagnostic_failures: list
 
 
 class Explanation(NamedTuple):
@@ -126,12 +127,13 @@ def try_source(*, document_id=None, pdf_path=None):
     pages, read_error = _read_pages(document_id, pdf_path, document)
     extraction = extract(pages, read_error=read_error)
     routing = extraction.routing
-    routed = set(routing["families_selected"])
+    # "routed" is a family ingestion offered to the matchers, which includes the
+    # unknown-vendor fallback over every installed family, not only the vendor's selection.
+    routed = set(routing["families_considered"])
+    found, diagnostic_failures = _diagnostic_matches(pages)
     matches = [
         {**registry.parser_identity(parser), "routed": parser.FAMILY in routed}
-        for parser in registry.match_layouts(
-            [list(page) for page in pages], list(registry.layouts())
-        )
+        for parser in found
     ]
     attempt = _latest_attempt(document)
     return SourceTrial(
@@ -146,7 +148,18 @@ def try_source(*, document_id=None, pdf_path=None):
         directory=str(registry.status().directory or ""),
         plugin_set_digest=routing["plugin_set_digest"],
         host_implementation=routing["host_implementation"],
+        diagnostic_failures=diagnostic_failures,
     )
+
+
+def _diagnostic_matches(pages):
+    """The all-families pass and its failures, which `extract()` has already drained."""
+    registry.begin_document()
+    try:
+        found = registry.match_layouts([list(page) for page in pages], list(registry.layouts()))
+        return found, registry.take_failures()
+    finally:
+        registry.take_failures()
 
 
 def _clear_diagnosis():
@@ -158,11 +171,15 @@ def _clear_diagnosis():
 def explain_file(directory, filename):
     """Load one configured-directory file; return its identity or its rejection code."""
     path = direct_child(directory, filename)
-    if not plugins.STEM_PATTERN.fullmatch(path.stem):
+    # Discovery only ever looks at *.py, so any other file is not a parser at all.
+    if path.suffix != ".py" or not plugins.STEM_PATTERN.fullmatch(path.stem):
         raise PluginRejected("invalid_filename")
     root = str(path.parent)
     try:
-        source = _read_source(root, path.name)
+        try:
+            source = _read_source(root, path.name)
+        except OSError:
+            raise PluginRejected("unreadable") from None
         module = _diagnosed(root, path.stem, source)
         identity = ("", "", "") if path.stem.startswith("_") else _metadata(module)
     except LoadRaised as exc:
@@ -286,6 +303,19 @@ def _diagnosed(directory, stem, source):
             except Exception:
                 sys.modules.pop(module.__name__, None)
                 raise LoadRaised(traceback.format_exc()) from None
+            if not name.startswith("_"):
+                try:
+                    _metadata(module)
+                except PluginRejected:
+                    # The loader rejects a sibling with invalid metadata too, and every
+                    # module importing it then fails; exposing it first would report a
+                    # layout as loaded that discovery refuses.
+                    sys.modules.pop(module.__name__, None)
+                    del pending[name]
+                    progress = True
+                    if name == stem:
+                        raise PluginRejected("import_failed") from None
+                    continue
             setattr(namespace, name, module)
             target = module if name == stem else target
             del pending[name]
@@ -347,7 +377,7 @@ def source_lines(trial):
         *_attempt_lines(trial.attempt),
         *_vendor_lines(trial.vendor),
         *_match_lines(trial),
-        *_routing_lines(trial.routing),
+        *_routing_lines(trial),
         *_selected_lines(trial.routing),
         *_candidate_lines(trial),
     ]
@@ -390,22 +420,34 @@ def _match_lines(trial):
         )
     elif not routing["vendor_id"]:
         rows.append(
-            "warning\tno vendor was recognized, so every installed family was offered to the "
-            "matchers and nothing is routed"
+            "warning\tno vendor was recognized, so every installed family was considered and "
+            "the fallback routes any match; add the vendor's issuer identifiers to route it "
+            "explicitly"
         )
     return rows
 
 
-def _routing_lines(routing):
-    rows = [
-        f"failure\t{failure['parser']['filename'] or failure['parser']['family']}"
+def _failure_rows(prefix, failures):
+    """One row per matcher failure, with the cause and fix the shared table carries."""
+    return [
+        f"{prefix}\t{failure['parser']['filename'] or failure['parser']['family']}"
         f"\t{failure['stage']}\t{failure['code']}"
-        for failure in routing["failures"]
+        f"\t{cause(failure['code']) or 'unknown code'}\t{fix(failure['code']) or 'unknown code'}"
+        for failure in failures
     ]
+
+
+def _routing_lines(trial):
+    routing = trial.routing
+    rows = _failure_rows("failure", routing["failures"])
     rows.extend(
         f"plugin-error\t{error['filename'] or 'directory'}\t{error['code']}"
+        f"\t{cause(error['code']) or 'unknown code'}\t{fix(error['code']) or 'unknown code'}"
         for error in routing["plugin_errors"]
     )
+    # The all-families pass records its own failures: a raising matcher outside the vendor's
+    # selection would otherwise vanish from the report exactly when it matters.
+    rows.extend(_failure_rows("failure-diagnosis", trial.diagnostic_failures))
     return rows or ["failures\tnone"]
 
 

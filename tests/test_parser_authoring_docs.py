@@ -145,3 +145,11 @@ def test_every_code_the_loader_raises_is_documented_and_no_other():
     assert match_failures == set(parser_codes.MATCH_FAILURES)
     load_codes = found - set(parser_codes.MATCH_FAILURES) - {"contract_failure"}
     assert load_codes == set(parser_codes.LOAD_CODES)
+
+
+def test_the_first_invoice_guide_tests_the_parser_before_the_vendor_exists():
+    guide = section("The two scenarios").split("### The vendor changes the structure")[0]
+    steps = [line for line in guide.splitlines() if re.match(r"^\| \d+ \|", line)]
+    trial = next(index for index, step in enumerate(steps) if "parser_try" in step)
+    vendor = next(index for index, step in enumerate(steps) if "Create the vendor" in step)
+    assert trial < vendor
