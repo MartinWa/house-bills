@@ -1,6 +1,7 @@
 """Parser profile and parser-directory health as shown in the browser."""
 
 import io
+import json
 import os
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 
-from bills import parser_health, parser_profiles
+from bills import parser_authoring, parser_health, parser_profiles
 from bills.models import Document, Property, Vendor, VendorLayoutFamily
 from bills.parsing import plugins, registry
 from bills.parsing.plugins import MAX_PLUGIN_FILES
@@ -405,6 +406,28 @@ def test_parser_entry_point_exceptions_never_reach_output(
     assert attempt.candidate["routing"]["failures"]
     for failure in attempt.candidate["routing"]["failures"]:
         assert set(failure) == {"parser", "stage", "code"}
+    # Nothing recorded holds the text either: the attempt row, its evidence copy and the
+    # document the page renders all store the same bounded codes.
+    attempt.refresh_from_db()
+    document.refresh_from_db()
+    assert SECRET not in json.dumps(attempt.candidate)
+    assert SECRET not in json.dumps(attempt.page_evidence)
+    assert SECRET not in attempt.error
+    assert SECRET not in document.processing_message
+    assert SECRET not in document.storage_error
+    # The local diagnostic is the sanctioned channel for detail the browser never shows:
+    # it prints the configured directory and the loaded identity of the same file. The
+    # exception text stays out of it too, because the loader reports a code instead.
+    local = io.StringIO()
+    call_command("parser_explain", "synthetic_plugin.py", stdout=local)
+    assert parser_authoring.PRIVACY_BANNER in local.getvalue()
+    assert f"directory\t{settings.HOUSE_BILLS_PARSER_PLUGINS}" in local.getvalue()
+    identity = installed_identity()
+    assert f"loaded\t{identity['family']}\t{identity['version']}\t{identity['revision']}" in (
+        local.getvalue()
+    )
+    assert registry.status().directory not in body
+    assert SECRET not in local.getvalue()
 
 
 def test_parsers_page_lists_installed_profiles_for_staff(client, reviewer, settings, tmp_path):
