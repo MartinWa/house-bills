@@ -224,6 +224,19 @@ def test_vendor_only_routes_a_plugin_family_after_it_is_selected(settings, tmp_p
     assert attempt.layout_family == "plugin_synthetic" and attempt.candidate["issues"] == []
 
 
+def test_removed_plugin_family_stays_selected_but_is_not_considered(settings, tmp_path):
+    directory = install(settings, tmp_path, plugin_source())
+    configure_vendor()
+    (directory / "synthetic_plugin.py").unlink()
+    registry.reset()
+    assert "plugin_synthetic" not in registry.layouts()
+    _, attempt, _ = upload(tmp_path, pages())
+    routing = attempt.candidate["routing"]
+    assert routing["families_selected"] == ["plugin_synthetic"]
+    assert routing["families_considered"] == []
+    assert routing["layout_matches"] == []
+
+
 def test_module_level_dataclass_loads_through_registered_namespace(settings, tmp_path):
     install(settings, tmp_path, plugin_source())
     assert registry.installed("plugin_synthetic", "v1") is not None

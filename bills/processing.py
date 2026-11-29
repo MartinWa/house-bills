@@ -161,6 +161,7 @@ def extract(pages, read_error=""):
         if recognition.vendor
         else list(layouts())
     )
+    installed = set(layouts())
     matches = match_layouts(_copied(evidence_pages), families)
     parser = matches[0] if len(matches) == 1 and not read_error else None
     routing = {
@@ -168,7 +169,7 @@ def extract(pages, read_error=""):
         "issuer_identifiers": [asdict(identifier) for identifier in recognition.identifiers],
         "layout_matches": [parser_identity(match) for match in matches],
         "selected_parser": parser_identity(parser) if parser else None,
-        "families_considered": list(families),
+        "families_considered": [family for family in families if family in installed],
         "families_selected": list(families) if recognition.vendor else [],
         "plugin_set_digest": parser_set_digest(settings.APP_VERSION),
         "host_implementation": host_implementation_digest(),
