@@ -2,6 +2,7 @@
 
 import copy
 from dataclasses import asdict
+from typing import NamedTuple
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -38,6 +39,15 @@ from .waste_costs import configured_section_configuration
 
 EXTRACTION_FAILED = "Invoice extraction failed. Review the retained source and candidate values."
 AMBIGUOUS = "Invoice layout is ambiguous."
+
+
+class Extraction(NamedTuple):
+    """Everything one extraction produced, before it is recorded."""
+
+    candidate: object
+    routing: dict
+    error: str
+    vendor: object
 
 
 def _copied(pages):
@@ -140,6 +150,111 @@ def _ambiguity_message(matches):
     return f"{AMBIGUOUS} Matching parsers: {named}."
 
 
+def extract(pages, read_error=""):
+    """Build one review proposal from read pages; never reads the stored original."""
+    # Parser entry points receive copies; the reader's snapshot stays immutable.
+    evidence_pages = _copied(pages)
+    begin_document()
+    recognition = recognize_vendor(evidence_pages)
+    families = (
+        list(recognition.vendor.layout_families.values_list("family", flat=True))
+        if recognition.vendor
+        else list(layouts())
+    )
+    installed = set(layouts())
+    matches = match_layouts(_copied(evidence_pages), families)
+    parser = matches[0] if len(matches) == 1 and not read_error else None
+    routing = {
+        "vendor_id": recognition.vendor.pk if recognition.vendor else None,
+        "issuer_identifiers": [asdict(identifier) for identifier in recognition.identifiers],
+        "layout_matches": [parser_identity(match) for match in matches],
+        "selected_parser": parser_identity(parser) if parser else None,
+        "families_considered": [family for family in families if family in installed],
+        "families_selected": list(families) if recognition.vendor else [],
+        "plugin_set_digest": parser_set_digest(settings.APP_VERSION),
+        "host_implementation": host_implementation_digest(),
+        "api_version": API_VERSION,
+        "app_version": settings.APP_VERSION,
+        "plugin_errors": [
+            {"filename": error.filename, "code": error.code} for error in status().errors
+        ],
+        "failures": [],
+        "section_properties": {},
+    }
+    fallback = header(
+        evidence_pages,
+        parser.FAMILY if parser else "",
+        parser.VERSION if parser else "",
+        parser.REVISION if parser else "",
+    )
+    candidate = fallback
+    error = read_error or recognition.issue
+    if not error and not parser:
+        error = _ambiguity_message(matches) if matches else "Invoice layout is unsupported."
+    if not read_error and not any(line for page in evidence_pages for line in page):
+        error = "PDF has no readable text. Manual review is required."
+    if parser:
+        candidate, header_failed = _read_header(parser, _copied(evidence_pages), fallback)
+        candidate, parse_failed = _parse(parser, _copied(evidence_pages), candidate)
+        if header_failed or parse_failed:
+            # Retain in-progress fields even for an unexpected parser bug.
+            error = EXTRACTION_FAILED
+        _property_mapping(candidate, routing, recognition.vendor)
+        _configured_split(parser, candidate, _copied(evidence_pages), routing)
+    electricity = []
+    for section in candidate.sections:
+        house_id = routing["section_properties"].get(section.section_id)
+        for usage in section.usages:
+            if usage.utility != "electricity" or usage.unit != "kWh" or house_id is None:
+                continue
+            if usage.start is None or usage.end is None:
+                # Validate the contract before comparing; never fail the attempt here.
+                candidate.issues.append(
+                    f"Missing usage period in {section.section_id} needs review."
+                )
+                continue
+            # The stored proposal gives an unclassified electricity usage its
+            # section's network/supply source; compare that same effective source.
+            subcategory = usage.subcategory or (
+                section.service
+                if section.service in ("electricity_network", "electricity_supply")
+                else ""
+            )
+            current = ElectricityUsagePeriod(
+                house_id, subcategory or None, usage.basis, usage.start, usage.end
+            )
+            for other in electricity:
+                if overlaps_electricity(current, other):
+                    candidate.issues.append("Overlapping electricity usage needs review.")
+            electricity.append(current)
+    if error:
+        candidate.issues.append(error)
+    kind = (
+        Invoice.Kind.CREDIT
+        if any(
+            anchor(line, label)
+            for page in evidence_pages
+            for line in page
+            for label in ("Kreditfaktura", "Kreditnota")
+        )
+        else Invoice.Kind.INVOICE
+    )
+    routing["kind"] = kind
+    candidate.issues = list(dict.fromkeys(candidate.issues))
+    try:
+        validate_candidate(candidate)
+    except ContractError:
+        candidate = _recovered(candidate, fallback)
+        candidate.issues.append(EXTRACTION_FAILED)
+        error = error or EXTRACTION_FAILED
+        routing["section_properties"] = {
+            section.section_id: routing["section_properties"].get(section.section_id)
+            for section in candidate.sections
+        }
+    routing["failures"] = take_failures()
+    return Extraction(candidate, routing, error, recognition.vendor)
+
+
 def parse_document(document_id, *, force=False, expected_revision=None):
     """Append an immutable proposal; initial processing is idempotent across workers.
 
@@ -184,110 +299,14 @@ def parse_document(document_id, *, force=False, expected_revision=None):
         except OSError, ValidationError:
             read_error = "Original is unavailable or its checksum does not match. Retry storage."
 
-        # Parser entry points receive copies; the reader's snapshot stays immutable.
-        evidence_pages = _copied(pages)
-        begin_document()
-        recognition = recognize_vendor(evidence_pages)
-        families = (
-            list(recognition.vendor.layout_families.values_list("family", flat=True))
-            if recognition.vendor
-            else list(layouts())
-        )
-        matches = match_layouts(_copied(evidence_pages), families)
-        parser = matches[0] if len(matches) == 1 and not read_error else None
-        routing = {
-            "vendor_id": recognition.vendor.pk if recognition.vendor else None,
-            "issuer_identifiers": [asdict(identifier) for identifier in recognition.identifiers],
-            "layout_matches": [parser_identity(match) for match in matches],
-            "selected_parser": parser_identity(parser) if parser else None,
-            "plugin_set_digest": parser_set_digest(settings.APP_VERSION),
-            "host_implementation": host_implementation_digest(),
-            "api_version": API_VERSION,
-            "app_version": settings.APP_VERSION,
-            "plugin_errors": [
-                {"filename": error.filename, "code": error.code} for error in status().errors
-            ],
-            "failures": [],
-            "section_properties": {},
-        }
-        fallback = header(
-            evidence_pages,
-            parser.FAMILY if parser else "",
-            parser.VERSION if parser else "",
-            parser.REVISION if parser else "",
-        )
-        candidate = fallback
-        error = read_error or recognition.issue
-        if not error and not parser:
-            error = _ambiguity_message(matches) if matches else "Invoice layout is unsupported."
-        if not read_error and not any(line for page in evidence_pages for line in page):
-            error = "PDF has no readable text. Manual review is required."
-        if parser:
-            candidate, header_failed = _read_header(parser, _copied(evidence_pages), fallback)
-            candidate, parse_failed = _parse(parser, _copied(evidence_pages), candidate)
-            if header_failed or parse_failed:
-                # Retain in-progress fields even for an unexpected parser bug.
-                error = EXTRACTION_FAILED
-            _property_mapping(candidate, routing, recognition.vendor)
-            _configured_split(parser, candidate, _copied(evidence_pages), routing)
-        electricity = []
-        for section in candidate.sections:
-            house_id = routing["section_properties"].get(section.section_id)
-            for usage in section.usages:
-                if usage.utility != "electricity" or usage.unit != "kWh" or house_id is None:
-                    continue
-                if usage.start is None or usage.end is None:
-                    # Validate the contract before comparing; never fail the attempt here.
-                    candidate.issues.append(
-                        f"Missing usage period in {section.section_id} needs review."
-                    )
-                    continue
-                # The stored proposal gives an unclassified electricity usage its
-                # section's network/supply source; compare that same effective source.
-                subcategory = usage.subcategory or (
-                    section.service
-                    if section.service in ("electricity_network", "electricity_supply")
-                    else ""
-                )
-                current = ElectricityUsagePeriod(
-                    house_id, subcategory or None, usage.basis, usage.start, usage.end
-                )
-                for other in electricity:
-                    if overlaps_electricity(current, other):
-                        candidate.issues.append("Overlapping electricity usage needs review.")
-                electricity.append(current)
-        if error:
-            candidate.issues.append(error)
-        kind = (
-            Invoice.Kind.CREDIT
-            if any(
-                anchor(line, label)
-                for page in evidence_pages
-                for line in page
-                for label in ("Kreditfaktura", "Kreditnota")
-            )
-            else Invoice.Kind.INVOICE
-        )
-        routing["kind"] = kind
-        candidate.issues = list(dict.fromkeys(candidate.issues))
-        try:
-            validate_candidate(candidate)
-        except ContractError:
-            candidate = _recovered(candidate, fallback)
-            candidate.issues.append(EXTRACTION_FAILED)
-            error = error or EXTRACTION_FAILED
-            routing["section_properties"] = {
-                section.section_id: routing["section_properties"].get(section.section_id)
-                for section in candidate.sections
-            }
-        routing["failures"] = take_failures()
+        extraction = extract(pages, read_error=read_error)
         return record_extraction(
             document_id,
-            candidate,
-            error=error,
-            routing=routing,
+            extraction.candidate,
+            error=extraction.error,
+            routing=extraction.routing,
             needs_review=True,
-            page_evidence=[asdict(line) for page in evidence_pages for line in page],
-            vendor=recognition.vendor,
-            kind=kind,
+            page_evidence=[asdict(line) for page in pages for line in page],
+            vendor=extraction.vendor,
+            kind=extraction.routing["kind"],
         )
