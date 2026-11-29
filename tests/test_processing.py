@@ -567,6 +567,21 @@ def test_reading_is_outside_write_transaction_and_transaction_call_is_rejected(
         processing.parse_document(document.pk, force=True)
 
 
+@pytest.mark.parametrize("issuer", [ISSUER, None])
+def test_extract_agrees_with_the_real_parse_of_the_same_pdf(tmp_path, configured, issuer):
+    _, attempt, pdf, _ = upload(tmp_path, shared_supply(), issuer=issuer)
+    extraction = processing.extract(read_pdf(pdf))
+    routing = attempt.candidate["routing"]
+    assert extraction.error == attempt.error
+    assert extraction.candidate.issues == attempt.candidate["issues"]
+    assert extraction.routing["layout_matches"] == routing["layout_matches"]
+    assert extraction.routing["selected_parser"] == routing["selected_parser"]
+    assert extraction.routing["failures"] == routing["failures"]
+    assert extraction.routing["kind"] == routing["kind"]
+    assert extraction.routing["families_considered"] == routing["families_considered"]
+    assert extraction.routing["families_selected"] == routing["families_selected"]
+
+
 def test_authenticated_web_upload_runs_parsing_and_shows_review_status(
     tmp_path, configured, client, django_user_model
 ):
