@@ -9,7 +9,7 @@ dependencies = [
     "django-ninja==1.8.0",
     "django-axes[ipware]==9.1.0",
     "filelock==4.2.10",
-    "pdfplumber==0.11.10",
+    "pdfplumber==0.11.11",
     "tzdata==2026.6",
     "waitress==3.0.2",
     "whitenoise==6.12.0",
