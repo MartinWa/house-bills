@@ -337,6 +337,13 @@ version is never overwritten. A Git tag supplies the image version
 and application footer through the `HOUSE_BILLS_VERSION` build argument; no version bump
 in `pyproject.toml` or `uv.lock` is needed. See [application version and update checks](deployment.md#configure-and-initialize).
 
+Because a merge made with `GITHUB_TOKEN` starts no push run, a commit merged that way can
+never carry a release. `.github/workflows/dependabot-auto-merge.yml` therefore merges with the
+`AUTOMERGE_TOKEN` Dependabot secret: a fine-grained token limited to this repository with
+`contents: write` and `pull requests: write`, stored under Dependabot secrets because Actions
+secrets are not visible to workflows that Dependabot triggers. Without it that job fails before
+merging.
+
 On a clean, committed `main` checkout, create a local annotated tag in PowerShell:
 
 ```powershell
