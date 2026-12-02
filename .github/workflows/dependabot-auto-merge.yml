@@ -2,7 +2,9 @@ name: Dependabot auto-merge
 
 on:
   # Metadata only: a SHA-pinned action and gh; no PR checkout, code or artifacts.
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
+  # pull_request, not pull_request_target: Dependabot pull_request_target runs get a
+  # read-only GITHUB_TOKEN and no secrets at all, so AUTOMERGE_TOKEN never resolves there.
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions: {}
