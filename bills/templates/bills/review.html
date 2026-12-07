@@ -11,8 +11,8 @@
     <p>You are reviewing the latest extraction. <a href="{% url 'bills:review' document.pk %}">Return to approved values</a>.</p>
     {% include "bills/_differences.html" %}
   {% elif has_latest_changes %}
-    <p class="notice">A newer extraction has changes awaiting review. <a href="{% url 'bills:review' document.pk %}?proposal=latest">Load latest extraction</a> to review those values.</p>
-    {% include "bills/_differences.html" %}
+    <p class="notice">A newer extraction is waiting for review. <a href="{% url 'bills:review' document.pk %}?proposal=latest">Load latest extraction</a> to review its values and warnings.</p>
+    {% if differences %}{% include "bills/_differences.html" %}{% endif %}
   {% endif %}
   {% if warnings %}
     <section class="notice" aria-labelledby="warnings-heading"><h3 id="warnings-heading">Extraction warnings</h3>
@@ -40,7 +40,7 @@
         <p role="status" data-formset-status></p>
       </section>
     {% endfor %}
-    <p><button type="submit">{% if invoice.review_revision %}Save correction{% else %}Approve invoice{% endif %}</button> {% if can_discard_manual_entry %}<button type="submit" formaction="{% url 'bills:cancel_manual_entry' document.pk %}" formnovalidate>Cancel</button>{% else %}<a href="{% url 'bills:document' document.pk %}">Cancel</a>{% endif %}</p>
+    <div class="review-actions"><button type="submit">{% if invoice.review_revision %}Save correction{% else %}Approve invoice{% endif %}</button> {% if can_discard_manual_entry %}<button type="submit" formaction="{% url 'bills:cancel_manual_entry' document.pk %}" formnovalidate>Cancel</button>{% else %}<a href="{% url 'bills:document' document.pk %}">Cancel</a>{% endif %}</div>
   </form>
 {% endblock %}
 {% block scripts %}<script src="{% static 'bills/review.js' %}" defer></script>{% endblock %}

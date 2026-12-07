@@ -15,6 +15,7 @@ from django.test import Client, RequestFactory
 from bills.models import (
     BillingSection,
     Document,
+    ExtractionAttempt,
     Invoice,
     Property,
     PropertyIdentifier,
@@ -223,7 +224,7 @@ def test_document_keeps_new_failed_extraction_visible_until_reviewed(client, con
     page = response.content.decode()
     assert response.status_code == 200 and not response.context["proposal_reviewed"]
     assert "Approved invoice" in page and "447,00 SEK" in page
-    assert "Extracted proposal" in page and "Needs attention" in page
+    assert "Extracted proposal" in page and "1 review issue" in page
     assert "Synthetic re-parsing failure" in page
     assert '<details class="extraction-history">' not in page
     assert invoice.reviews.get().snapshot == snapshot
@@ -881,6 +882,31 @@ def test_matching_reparse_does_not_offer_latest_extraction(client, configured, t
     assert posted_fields(response)["usages-0-quantity_milli"] == "140,250"
 
 
+def test_matching_reparse_with_warnings_still_offers_latest_extraction(
+    client, configured, tmp_path
+):
+    document, _ = upload(client, tmp_path)
+    approved(client, document)
+    attempt = document.extractions.get()
+    ExtractionAttempt.objects.create(
+        document=document,
+        revision=attempt.revision + 1,
+        layout_family=attempt.layout_family,
+        layout_version=attempt.layout_version,
+        parser_revision=attempt.parser_revision,
+        candidate={**copy.deepcopy(attempt.candidate), "issues": ["Synthetic diagnostics."]},
+        state=ExtractionAttempt.State.REVIEW,
+    )
+    path = f"/documents/{document.pk}/review/"
+    pending = client.get(path)
+    assert pending.context["has_latest_changes"] and not pending.context["differences"]
+    assert b"Load latest extraction" in pending.content
+    assert b"Synthetic diagnostics." not in pending.content
+    current = client.get(path + "?proposal=latest")
+    assert b"Synthetic diagnostics." in current.content
+    assert not client.get(f"/documents/{document.pk}/").context["proposal_reviewed"]
+
+
 @pytest.mark.parametrize("target", ["property", "vendor"])
 def test_same_named_routing_changes_can_be_reviewed_and_accepted(
     client, configured, tmp_path, target
@@ -1222,7 +1248,7 @@ def test_section_warning_names_and_links_its_allocation_and_billing_page(
     assert f'href="/documents/{document.pk}/view/#page=4"' in html
     assert "<script>synthetic</script>" not in html
     document_page = client.get(f"/documents/{document.pk}/").content.decode()
-    assert f'href="/documents/{document.pk}/review/?proposal=latest#sections-3"' in document_page
+    assert f"{len(attempt.candidate['issues'])} review issue" in document_page
     assert "<script>synthetic</script>" not in document_page
     attempt.refresh_from_db()
     assert warning in attempt.candidate["issues"]  # Original diagnostics remain immutable.

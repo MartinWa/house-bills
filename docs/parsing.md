@@ -6,12 +6,13 @@ and reconciliation are separate operations. PDF work runs outside database write
 transactions and creates private proposals. Approval remains explicit through
 [review and correction forms](review.md).
 
-Open **Documents** and select an upload to see its **Extracted proposal**: vendor,
-reference, dates, amounts, property/service allocations, signed billed usage and
-review issues. This read-only summary also shows existing attempts. Usage periods
-show their final billed day; stored periods are [start-inclusive/end-exclusive](data-model.md#records-and-precision).
-Choose **Review invoice** on document detail to correct missing or uncertain fields, assign
-properties and approve validated records. Unsupported sources have the same manual
+Open **Documents** and select an upload to see its **Extracted proposal** summary:
+vendor, reference, invoice date, total and review-issue count. **Review invoice** on
+document detail shows the whole proposal as editable values: amounts, property/service
+allocations, signed billed usage and review issues. Usage periods there show their final
+billed day; stored periods are [start-inclusive/end-exclusive](data-model.md#records-and-precision).
+Correct missing or uncertain fields, assign properties and approve validated records.
+Unsupported sources have the same manual
 entry path. The form requires acknowledgement of extraction warnings and validates
 the replacement values before approval.
 

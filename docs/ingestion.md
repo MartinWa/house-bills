@@ -23,13 +23,16 @@ Both use private/no-store headers. No static or media URL serves the originals.
 An approved PDF left in the inbox stays in **Needs attention**, with **Retry storage**
 available until its original is published.
 
-The document page shows the **Approved invoice** once reviewed, with saved invoice
-fields, property/service costs and signed usage. Earlier extracted values remain in
-collapsed **Extraction history**; their warnings do not require another approval.
-An unreviewed extraction appears as **Extracted proposal**, with missing fields marked
-unknown and issues needing attention. Choose **Review invoice** to fill in or correct
-the values. For approved invoices, review starts from the saved values. A newer
-extraction with pending differences offers **Load latest extraction** inside review.
+The document page keeps the actions together: **Review invoice** is the primary action,
+re-parsing and storage recovery follow it, and **Delete document** is last. The page
+does not repeat the review values. An unreviewed extraction is summarized as **Extracted
+proposal** with its vendor, reference, date, total and review-issue count; choose
+**Review invoice** for the fields, allocations and billed usage. The approved invoice
+appears with saved invoice fields, property/service costs and signed usage once reviewed.
+Earlier extracted values remain in collapsed **Extraction history**; their warnings do not
+require another approval. For approved invoices, review starts from the saved values. A
+newer extraction that differs or carries warnings offers **Load latest extraction** inside
+review.
 See [review and correction](review.md).
 
 Invoices without an obtainable original start under **Invoices → Add manual invoice**
