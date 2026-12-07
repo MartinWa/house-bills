@@ -11,6 +11,26 @@ from .services import invoice_for_review
 REVIEW_SALT = "bills.document-review.cost-subcategories"
 
 
+def attempt_warnings(attempt):
+    """Candidate issues plus the recorded failure, in display order."""
+    warnings = list(attempt.candidate.get("issues", [])) if attempt else []
+    if attempt and attempt.error and attempt.error not in warnings:
+        warnings.append(attempt.error)
+    return warnings
+
+
+def pending_attempt(invoice, attempt):
+    """The latest attempt when it was recorded after the review that approved the invoice."""
+    review = (
+        invoice.reviews.get(revision=invoice.review_revision)
+        if invoice and invoice.review_revision
+        else None
+    )
+    if review is None or attempt is None or attempt.created_at <= review.created_at:
+        return None
+    return attempt
+
+
 @dataclass(frozen=True)
 class ReviewContext:
     document_id: int
@@ -59,9 +79,7 @@ class ReviewContext:
             raise ValidationError("The extraction source is unavailable; reload the form.")
         values = attempt.candidate if attempt else {}
         routing = values.get("routing", {})
-        warnings = list(values.get("issues", []))
-        if attempt and attempt.error and attempt.error not in warnings:
-            warnings.append(attempt.error)
+        warnings = attempt_warnings(attempt)
         return {
             "values": values,
             "vendor_id": routing.get("vendor_id"),

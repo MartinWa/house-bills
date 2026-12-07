@@ -31,7 +31,8 @@ proposal** with its vendor, reference, date, total and review-issue count; choos
 appears with saved invoice fields, property/service costs and signed usage once reviewed.
 Earlier extracted values remain in collapsed **Extraction history**; their warnings do not
 require another approval. For approved invoices, review starts from the saved values. A
-newer extraction with pending differences offers **Load latest extraction** inside review.
+newer extraction that differs or carries warnings offers **Load latest extraction** inside
+review.
 See [review and correction](review.md).
 
 Invoices without an obtainable original start under **Invoices → Add manual invoice**

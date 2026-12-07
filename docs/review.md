@@ -160,7 +160,8 @@ extraction differs, review shows the proposed differences and **Load latest extr
 loads the proposal separately. **Return to approved values** restores the saved starting
 point. Edit/check the values and choose **Save correction** to accept them. Saving the
 approved values also completes review while retaining your corrections. An extraction
-that matches the approval, or predates the latest review, offers no loading option.
+that matches the approval and carries no warnings, or predates the latest review, offers
+no loading option.
 Unsupported or invalid re-parsing outcomes
 still require full manual review; they cannot approve themselves.
 

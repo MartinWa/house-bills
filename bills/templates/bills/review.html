@@ -11,7 +11,7 @@
     <p>You are reviewing the latest extraction. <a href="{% url 'bills:review' document.pk %}">Return to approved values</a>.</p>
     {% include "bills/_differences.html" %}
   {% elif has_latest_changes %}
-    <p class="notice">A newer extraction has changes awaiting review. <a href="{% url 'bills:review' document.pk %}?proposal=latest">Load latest extraction</a> to review those values.</p>
+    <p class="notice">A newer extraction is waiting for review. <a href="{% url 'bills:review' document.pk %}?proposal=latest">Load latest extraction</a> to review its values and warnings.</p>
     {% include "bills/_differences.html" %}
   {% endif %}
   {% if warnings %}

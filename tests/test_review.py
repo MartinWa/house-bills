@@ -15,6 +15,7 @@ from django.test import Client, RequestFactory
 from bills.models import (
     BillingSection,
     Document,
+    ExtractionAttempt,
     Invoice,
     Property,
     PropertyIdentifier,
@@ -879,6 +880,31 @@ def test_matching_reparse_does_not_offer_latest_extraction(client, configured, t
     assert not response.context["has_latest_changes"]
     assert b"Load latest extraction" not in response.content
     assert posted_fields(response)["usages-0-quantity_milli"] == "140,250"
+
+
+def test_matching_reparse_with_warnings_still_offers_latest_extraction(
+    client, configured, tmp_path
+):
+    document, _ = upload(client, tmp_path)
+    approved(client, document)
+    attempt = document.extractions.get()
+    ExtractionAttempt.objects.create(
+        document=document,
+        revision=attempt.revision + 1,
+        layout_family=attempt.layout_family,
+        layout_version=attempt.layout_version,
+        parser_revision=attempt.parser_revision,
+        candidate={**copy.deepcopy(attempt.candidate), "issues": ["Synthetic diagnostics."]},
+        state=ExtractionAttempt.State.REVIEW,
+    )
+    path = f"/documents/{document.pk}/review/"
+    pending = client.get(path)
+    assert pending.context["has_latest_changes"]
+    assert b"Load latest extraction" in pending.content
+    assert b"Synthetic diagnostics." not in pending.content
+    current = client.get(path + "?proposal=latest")
+    assert b"Synthetic diagnostics." in current.content
+    assert not client.get(f"/documents/{document.pk}/").context["proposal_reviewed"]
 
 
 @pytest.mark.parametrize("target", ["property", "vendor"])

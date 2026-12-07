@@ -59,7 +59,7 @@ from .releases import update_available
 from .reporting import read_report
 from .review_edits import REVIEW_LIMITS
 from .review_forms import ReviewForms
-from .reviewing import ReviewContext, current_review_context
+from .reviewing import ReviewContext, attempt_warnings, current_review_context, pending_attempt
 from .services import (
     StaleReviewError,
     approve_document_review,
@@ -641,6 +641,7 @@ def review(request, pk):
     attempt = origin["extraction"] if context.review_id is None else None
     latest_attempt = source.extractions.order_by("-revision").first()
     pending_differences = proposal_differences(current_invoice, latest_attempt, pending_only=True)
+    pending_warnings = attempt_warnings(pending_attempt(current_invoice, latest_attempt))
     return render(
         request,
         "bills/review.html",
@@ -659,7 +660,7 @@ def review(request, pk):
                 if context.review_id is None
                 else pending_differences
             ),
-            "has_latest_changes": bool(pending_differences),
+            "has_latest_changes": bool(pending_differences or pending_warnings),
             "extraction_source": extraction_source(origin["extraction"]),
             "parser_health": parser_health(),
             "show_errors": request.method == "POST" and (status != 200 or not data.get("add_row")),
