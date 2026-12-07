@@ -289,9 +289,7 @@ def document(request, pk):
             "can_discard_manual_entry": source.can_discard_manual_entry,
             "approved": review_summary(review),
             "proposal": extraction_summary(attempt),
-            "proposal_reviewed": bool(
-                attempt and review and attempt.created_at <= review.created_at
-            ),
+            "proposal_reviewed": bool(review) and not pending_attempt(invoice, attempt),
             "invoice": invoice,
             "differences": proposal_differences(invoice, attempt, pending_only=True),
             "extraction_source": extraction_source(attempt),
