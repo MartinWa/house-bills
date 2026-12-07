@@ -596,32 +596,27 @@ def test_authenticated_web_upload_runs_parsing_and_shows_review_status(
     assert document.invoices.get().status == "review" and not BillingSection.objects.exists()
 
 
-def test_document_displays_exact_allocations_and_signed_correction_usage(
+def test_document_summarizes_the_proposal_without_repeating_its_allocations(
     tmp_path, configured, client, django_user_model
 ):
     document, _, _, _ = upload(tmp_path, multi_service(correction=True))
     client.force_login(django_user_model.objects.create_user("proposal-viewer"))
     response = client.get(f"/documents/{document.pk}/")
-    assert response.status_code == 200
-    for value in (
-        "Extracted proposal",
-        "Synthetic Utilities",
-        "House 1",
-        "1 350,00 SEK",
-        "637,50 SEK",
-        "-12,000 m³",
-        "-14,000 m³",
-        "2023-12-31",
-        "Reversal",
-    ):
-        assert value in response.content.decode()
-    assert "VAT-nr" not in response.content.decode()
+    page = response.content.decode()
+    assert response.status_code == 200 and "Extracted proposal" in page
+    assert "Synthetic Utilities" in page
+    for value in ("House 1", "637,50 SEK", "-12,000 m³", "Reversal"):
+        assert value not in page
+    review = client.get(f"/documents/{document.pk}/review/").content.decode()
+    for field in ('name="sections-0-net_minor"', 'name="usages-0-quantity_milli"'):
+        assert field in review
+    assert "VAT-nr" not in page
     assert not BillingSection.objects.exists() and not Usage.objects.exists()
     client.logout()
     assert client.get(f"/documents/{document.pk}/").status_code == 302
 
 
-def test_document_displays_latest_failed_proposal_with_unknown_values_and_escaped_issues(
+def test_document_displays_failed_proposal_with_unknown_values_and_escaped_issues(
     tmp_path, configured, client, django_user_model
 ):
     from bills.services import record_extraction
@@ -632,6 +627,6 @@ def test_document_displays_latest_failed_proposal_with_unknown_values_and_escape
     response = client.get(f"/documents/{document.pk}/")
     page = response.content.decode()
     assert response.status_code == 200 and "Extracted proposal" in page
-    assert "Unknown vendor" in page and "No billing sections could be extracted." in page
-    assert "Needs attention" in page and "&lt;script&gt;private&lt;/script&gt;" in page
+    assert "Unknown vendor" in page and "1 review issue" in page
+    assert "&lt;script&gt;private&lt;/script&gt;" in page
     assert "<script>private</script>" not in page and "447,00 SEK" not in page

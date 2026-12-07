@@ -40,7 +40,7 @@
         <p role="status" data-formset-status></p>
       </section>
     {% endfor %}
-    <p><button type="submit">{% if invoice.review_revision %}Save correction{% else %}Approve invoice{% endif %}</button> {% if can_discard_manual_entry %}<button type="submit" formaction="{% url 'bills:cancel_manual_entry' document.pk %}" formnovalidate>Cancel</button>{% else %}<a href="{% url 'bills:document' document.pk %}">Cancel</a>{% endif %}</p>
+    <div class="review-actions"><button type="submit">{% if invoice.review_revision %}Save correction{% else %}Approve invoice{% endif %}</button> {% if can_discard_manual_entry %}<button type="submit" formaction="{% url 'bills:cancel_manual_entry' document.pk %}" formnovalidate>Cancel</button>{% else %}<a href="{% url 'bills:document' document.pk %}">Cancel</a>{% endif %}</div>
   </form>
 {% endblock %}
 {% block scripts %}<script src="{% static 'bills/review.js' %}" defer></script>{% endblock %}

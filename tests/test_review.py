@@ -223,7 +223,7 @@ def test_document_keeps_new_failed_extraction_visible_until_reviewed(client, con
     page = response.content.decode()
     assert response.status_code == 200 and not response.context["proposal_reviewed"]
     assert "Approved invoice" in page and "447,00 SEK" in page
-    assert "Extracted proposal" in page and "Needs attention" in page
+    assert "Extracted proposal" in page and "1 review issue" in page
     assert "Synthetic re-parsing failure" in page
     assert '<details class="extraction-history">' not in page
     assert invoice.reviews.get().snapshot == snapshot
@@ -1222,7 +1222,7 @@ def test_section_warning_names_and_links_its_allocation_and_billing_page(
     assert f'href="/documents/{document.pk}/view/#page=4"' in html
     assert "<script>synthetic</script>" not in html
     document_page = client.get(f"/documents/{document.pk}/").content.decode()
-    assert f'href="/documents/{document.pk}/review/?proposal=latest#sections-3"' in document_page
+    assert f"{len(attempt.candidate['issues'])} review issue" in document_page
     assert "<script>synthetic</script>" not in document_page
     attempt.refresh_from_db()
     assert warning in attempt.candidate["issues"]  # Original diagnostics remain immutable.

@@ -42,7 +42,9 @@ against the printed energy quantities.
    assignment or identifier edit applies to this invoice; maintain future mappings in
    **Administration**.
 6. Resolve and acknowledge extraction warnings, add an optional review note and choose
-   **Approve invoice**. Successful approval opens the invoice and publishes its one
+   **Approve invoice**. The approve and cancel actions stay at the bottom of the window
+   while the form scrolls, so a long invoice never hides them. Successful approval opens
+   the invoice and publishes its one
    original to approved storage. A shared invoice still has one physical original.
 
 Numbers accept a comma or decimal point and spaces for grouping. Money has at most two

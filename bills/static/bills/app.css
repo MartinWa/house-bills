@@ -9,6 +9,11 @@ a { color: #735019; text-underline-offset: .18em; }
 a:hover { color: #4e3611; }
 button, .button { border: 1px solid #b5943b; border-radius: .5rem; background: #f2cb62; color: #322c22; padding: .65rem 1rem; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: .5rem; }
 button:hover, .button:hover { background: #e9bb45; }
+.button.danger { border-color: #d9a79a; background: #f9e3dc; }
+.button.danger:hover { background: #f3d2c8; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 1.25rem 0; }
+.actions > form { margin: 0; }
+.review-actions { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 1.5rem 0 0; padding: .75rem 0; background: #fbf8ee; border-top: 1px solid #e1d8c3; }
 input, select, textarea { font: inherit; padding: .55rem .65rem; border: 1px solid #aa9f87; border-radius: .4rem; max-width: 100%; background: #fffefb; color: inherit; }
 input[type="checkbox"] { width: 1.1rem; height: 1.1rem; }
 fieldset { min-width: 0; background: #fffefb; border: 1px solid #dfd7c4; border-radius: .65rem; margin: 1rem 0; padding: 1rem; }

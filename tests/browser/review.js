@@ -214,11 +214,15 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert(await pendingCoverage.locator("#invoice-coverage tbody tr").count() === 1, "Shared pending invoice was not received for both properties");
   assert(await pendingCoverage.getByRole("link", { name: "Review invoice", exact: true }).count() === 1, "Pending coverage has no review links");
   await pendingCoverage.close();
-  await text("Browser House One");
-  await text("Browser House Two");
-  await text("140,250 kWh");
+  await text("Extracted proposal");
   await page.getByRole("link", { name: "Review invoice", exact: true }).click();
+  const assignedProperties = await page.locator('[name$="-property"]').evaluateAll(nodes => nodes.map(node => node.selectedOptions[0].textContent));
+  assert(assignedProperties.includes("Browser House One") && assignedProperties.includes("Browser House Two"), "The extracted properties are missing from review");
+  assert(await page.locator('[name="usages-0-quantity_milli"]').inputValue() === "140,250", "The extracted consumption is missing from review");
   assert(await page.locator('[name^="charges-"]').count() === 0, "Review still requires itemized fee fields");
+  const approveBox = await page.getByRole("button", { name: "Approve invoice", exact: true }).boundingBox();
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
+  assert(approveBox && approveBox.y + approveBox.height <= viewportHeight + 1, "The approve action is off screen before scrolling");
   const allocationGross = page.locator('[name="sections-0-gross_minor"]');
   const originalAllocationGross = await allocationGross.inputValue();
   await allocationGross.fill("1,00");
@@ -417,7 +421,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert((await reviewSource.innerText()).includes("Matches the installed parser."), "Review source does not name the installed profile");
   await page.getByRole("link", { name: "Cancel", exact: true }).click();
   await submit("Re-parse document");
-  assert(await page.getByRole("heading", { name: "Extracted proposal", exact: true }).isVisible(), "New extraction is hidden as reviewed history");
+  assert(await page.getByText("Extracted proposal", { exact: true }).isVisible(), "New extraction is hidden as reviewed history");
+  assert(await page.getByRole("heading", { name: "Extracted proposal", exact: true }).count() === 0, "The document page repeats the review values");
   assert(await page.locator("details.extraction-history").count() === 0, "New extraction is presented as reviewed history");
   await text("Proposed differences");
   await text("141,125 kWh");
@@ -583,7 +588,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await reparsedRouting.locator("summary").click();
   assert((await reparsedRouting.innerText()).includes("Selected"), "The re-parsed attempt did not record a selected parser");
 
-  await page.goto(warningSource.url);
+  await page.goto(`${warningSource.url}review/`);
   const allocationLabel = "Allocation 4 · Browser House One · Electricity network";
   const documentWarning = page.locator(".extraction-warnings");
   assert((await documentWarning.innerText()).includes("Missing billed electricity consumption"), "Consumption failure was described as an allocation totals error");
@@ -599,8 +604,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert(await reviewWarning.getByRole("link", { name: "PDF page 4", exact: true }).getAttribute("href") === `${new URL(warningSource.url).pathname}view/#page=4`, "Warning linked to another PDF page");
 
   await upload("multiple-readings.pdf");
-  assert(await page.locator(".extraction-warnings").count() === 0, "Valid multiple network readings produced an extraction warning");
   await page.getByRole("link", { name: "Review invoice", exact: true }).click();
+  assert(await page.locator(".extraction-warnings").count() === 0, "Valid multiple network readings produced an extraction warning");
   assert(await page.locator('[name="usages-1-subcategory"]').inputValue() === "matavfall", "Food waste subcategory was lost during review");
   assert(await page.locator('[name="usages-2-subcategory"]').inputValue() === "restavfall", "Residual waste subcategory was lost during review");
   const networkReadings = page.locator('[data-formset="usages"] [data-review-row]').filter({ has: page.locator('select[name$="-section"] option[value="section_04"]:checked') });
@@ -697,8 +702,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
     ["monthly-network.pdf", "910006", "100,15 SEK"],
   ]) {
     await upload(filename);
-    await text("Browser House One");
     await page.getByRole("link", { name: "Review invoice", exact: true }).click();
+    assert(await page.locator('[name="sections-0-property"]').inputValue() === houseOne, `Layout did not assign the shared property: ${filename}`);
     assert(await page.locator('[name="reference"]').inputValue() === reference, `Current format header failed: ${filename}`);
     await submit("Approve invoice");
     await text(total);
@@ -743,7 +748,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   const ledgerName = await page.getByRole("heading", { level: 2 }).innerText();
   assert(await page.getByRole("link", { name: "Delete document", exact: true }).isVisible(), "Approved manual invoice does not offer deletion");
   assert((await page.locator("body").innerText()).match(/no original PDF/gi).length === 1, "Manual document repeats its source explanation");
-  assert(await page.getByRole("link", { name: "Review invoice", exact: true }).getAttribute("class") !== "button", "Manual review uses inconsistent action styling");
+  assert(await page.getByRole("link", { name: "Review invoice", exact: true }).getAttribute("class") === "button", "The review entry point is not the primary action");
+  assert((await page.locator("main a, main button").last().innerText()).trim() === "Delete document", "Deletion is not the last action on the document page");
   await page.goto(`${base}/documents/`);
   assert(await page.getByRole("link", { name: ledgerName, exact: true }).count() === 0, "Completed manual entry remains in the attention queue");
   await select("processing", "");

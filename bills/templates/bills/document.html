@@ -11,25 +11,30 @@
     <ul>{% for other in conflicts %}<li><a href="{% url 'bills:document' other.pk %}">{{ other.display_name }}</a></li>{% endfor %}</ul>
   {% endif %}
   {% if document.original_path %}<p>Original PDF: <a href="{% url 'bills:source_view' document.pk %}" target="_blank" rel="noopener">View</a> · <a href="{% url 'bills:source' document.pk %}">Download</a></p>{% elif document.source == 'manual' %}<p>Manual entry — no original PDF.</p>{% endif %}
-  <p>{% if invoice.review_revision %}<a href="{% url 'bills:invoice' invoice.pk %}">Open approved invoice</a> · {% endif %}<a href="{% url 'bills:review' document.pk %}">Review invoice</a></p>
+  {% if proposal and not proposal_reviewed %}
+    <p><strong>Extracted proposal</strong>: {{ proposal.vendor }} · {{ proposal.reference }} · {{ proposal.invoice_date }} · {{ proposal.total }} {{ proposal.currency }}{% if proposal.issues %} · {{ proposal.issues|length }} review issue{{ proposal.issues|length|pluralize }}{% endif %}</p>
+  {% endif %}
   {% if can_discard_manual_entry %}
     <p>No invoice has been saved. Complete this entry or delete it.</p>
   {% endif %}
-  <p><a href="{% url 'bills:delete_document' document.pk %}" class="button">Delete document</a></p>
+  <div class="actions">
+    <a class="button" href="{% url 'bills:review' document.pk %}">Review invoice</a>
+    {% if document.original_path %}
+      <form method="post" action="{% url 'bills:reparse' document.pk %}">
+        {% csrf_token %}{{ reparse_form }}<button type="submit">Re-parse document</button>
+      </form>
+    {% endif %}
+    {% if document.storage_needs_attention %}
+      <form method="post" action="{% url 'bills:retry_storage' document.pk %}">
+        {% csrf_token %}<button type="submit">Retry storage</button>
+      </form>
+    {% endif %}
+    {% if invoice.review_revision %}<a href="{% url 'bills:invoice' invoice.pk %}">Open approved invoice</a>{% endif %}
+  </div>
   {% if invoice.review_revision %}
     <p>Approved revision {{ invoice.review_revision }} is included in cost and usage reports.</p>
   {% elif document.source != 'manual' %}
     <p>You can fill in missing values or enter an unsupported invoice manually.</p>
-  {% endif %}
-  {% if document.original_path %}
-    <form method="post" action="{% url 'bills:reparse' document.pk %}">
-      {% csrf_token %}{{ reparse_form }}<button type="submit">Re-parse document</button>
-    </form>
-  {% endif %}
-  {% if document.storage_needs_attention %}
-    <form method="post" action="{% url 'bills:retry_storage' document.pk %}">
-      {% csrf_token %}<button type="submit">Retry storage</button>
-    </form>
   {% endif %}
   {% if approved %}
     <section aria-labelledby="approved-heading">
@@ -38,23 +43,19 @@
     </section>
   {% endif %}
   {% if differences %}{% include "bills/_differences.html" %}{% endif %}
-  {% if proposal %}
-    {% if proposal_reviewed %}<details class="extraction-history"><summary>Extraction history</summary>{% endif %}
-    <section aria-labelledby="proposal-heading">
-      {% if proposal_reviewed %}
+  {% if proposal_reviewed %}
+    <details class="extraction-history"><summary>Extraction history</summary>
+      <section aria-labelledby="proposal-heading">
         <h3 id="proposal-heading">Recorded extraction</h3>
         <p>These extracted values were recorded before the latest approval. The approved invoice above includes the reviewed corrections.</p>
-      {% else %}
-        <h3 id="proposal-heading">Extracted proposal</h3>
-        <p>These are the latest extracted values. Review is required before costs and usage are approved.</p>
-      {% endif %}
-      {% include "bills/_invoice_summary.html" with summary=proposal document=document link_to_review=True historical=proposal_reviewed only %}
-    </section>
-    {% if proposal_reviewed %}</details>{% endif %}
-  {% elif document.source != 'manual' %}
+        {% include "bills/_invoice_summary.html" with summary=proposal document=document historical=True only %}
+      </section>
+    </details>
+  {% elif not proposal and document.source != 'manual' %}
     <p>No extraction has been recorded yet.</p>
   {% endif %}
   {% include "bills/_extraction_source.html" %}
   {% include "bills/_recorded_routing.html" %}
   {% include "bills/_stored_evidence.html" %}
+  <p><a class="button danger" href="{% url 'bills:delete_document' document.pk %}">Delete document</a></p>
 {% endblock %}
