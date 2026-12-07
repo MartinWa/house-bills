@@ -194,7 +194,7 @@ def check_ingestion_http():
     with request(location) as response:
         page = response.read()
         assert response.status == 200 and b"Extracted proposal" in page
-        assert b"125,00 SEK" in page and b"100,000 kWh" in page
+        assert b"125,00 SEK" in page and b"100,000 kWh" not in page
     assert not BillingSection.objects.exists() and not Usage.objects.exists()
     with request(location + "source/") as response:
         assert response.status == 200 and response.read() == original
@@ -207,6 +207,7 @@ def check_ingestion_http():
 
     review_path = location + "review/"
     values = review_values(review_path)
+    assert values["usages-0-quantity_milli"] == "100,000"
     with post_review(review_path, values) as response:
         assert response.status == 302
         invoice_location = response.headers["Location"]
