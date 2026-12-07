@@ -899,7 +899,7 @@ def test_matching_reparse_with_warnings_still_offers_latest_extraction(
     )
     path = f"/documents/{document.pk}/review/"
     pending = client.get(path)
-    assert pending.context["has_latest_changes"]
+    assert pending.context["has_latest_changes"] and not pending.context["differences"]
     assert b"Load latest extraction" in pending.content
     assert b"Synthetic diagnostics." not in pending.content
     current = client.get(path + "?proposal=latest")

@@ -12,7 +12,7 @@
     {% include "bills/_differences.html" %}
   {% elif has_latest_changes %}
     <p class="notice">A newer extraction is waiting for review. <a href="{% url 'bills:review' document.pk %}?proposal=latest">Load latest extraction</a> to review its values and warnings.</p>
-    {% include "bills/_differences.html" %}
+    {% if differences %}{% include "bills/_differences.html" %}{% endif %}
   {% endif %}
   {% if warnings %}
     <section class="notice" aria-labelledby="warnings-heading"><h3 id="warnings-heading">Extraction warnings</h3>
