@@ -1,0 +1,10 @@
+{% load bill_values %}<tr>
+  <th scope="row">{{ row.month_name }}</th>
+  <td class="report-group-cell">
+    <span class="report-group">{% for value in row.values %}<span class="report-column" title="{{ value.year }}: {% if value.state == 'recorded' or value.state == 'credit' %}{{ value.quantity_milli|quantity_whole }} {{ unit }}{% elif value.state == 'zero' %}0{% elif value.state == 'unknown' %}Unknown{% else %}No bills{% endif %}">
+      <span class="visually-hidden">{{ value.year }}: {% if value.state == 'recorded' %}{{ value.quantity_milli|quantity_whole }} {{ unit }}{% elif value.state == 'credit' %}-{{ value.quantity_milli|quantity_whole|cut:"-" }} {{ unit }}{% elif value.state == 'zero' %}0{% elif value.state == 'unknown' %}unknown{% else %}no bills{% endif %}</span>
+      <span class="report-column-plot"><span class="report-column-bar report-bar-year{{ forloop.counter0 }}" style="--bar: {{ value.width }}%"></span></span>
+    </span>{% endfor %}</span>
+  </td>
+  <td class="report-focus">{% with value=row.values|last %}{% if value.state == 'recorded' %}{{ value.quantity_milli|quantity_whole }}{% elif value.state == 'credit' %}-{{ value.quantity_milli|quantity_whole|cut:"-" }}{% elif value.state == 'zero' %}0{% elif value.state == 'unknown' %}?{% else %}–{% endif %}{% endwith %}</td>
+</tr>

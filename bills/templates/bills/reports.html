@@ -2,134 +2,31 @@
 {% load bill_values %}
 {% block title %}Reports · House Bills{% endblock %}
 {% block content %}
-  <h2>Reports</h2>
-  <p>Totals use the latest approved invoices and corrections. Costs use invoice dates. Consumption and billed power include whole billed intervals that overlap the chosen dates.</p>
-  <p><a href="{% url 'bills:invoice_coverage' %}?{{ request.GET.urlencode }}">Check missing invoices</a></p>
-  {% include "bills/_filters.html" with clear_url="bills:reports" %}
+  <div class="report-head">
+    <h2>Reports</h2>
+    {% include "bills/_report_property.html" %}
+  </div>
+  {% include "bills/_report_nav.html" %}
+  {% include "bills/_report_toolbar.html" %}
   {% if unavailable %}
     <p role="alert">Reports are unavailable. Try again shortly.</p>
   {% elif not form.errors %}
-    <p class="report-summary"><strong>{{ total_invoices }} approved invoice{{ total_invoices|pluralize }}</strong> · {{ pdf_invoices }} from PDFs · {{ manual_invoices }} manual</p>
-    {% if issues %}
-      <div class="notice" role="alert">
-        <p>Some electricity consumption needs review and is excluded from the totals. Network readings are used where available; supply is a fallback for periods without network readings.</p>
-        <div class="table-scroll">
-          <table>
-            <caption>Electricity consumption needing review</caption>
-            <thead><tr><th>Property</th><th>Invoice and source</th><th>Billed period</th><th>Consumption</th><th>Reason</th></tr></thead>
-            <tbody>{% for row in issues %}<tr>
-              <td>{{ row.property_name }}</td>
-              <td><a href="{% url 'bills:invoice' row.invoice_id %}">{{ row.reference }}</a><small>{{ row.source_label }}</small><a href="{% url 'bills:review' row.document_id %}">Review invoice</a>{% if row.document_id not in manual_document_ids %} · <a href="{% url 'bills:source_view' row.document_id %}{% if row.source_page %}#page={{ row.source_page }}{% endif %}">View source</a>{% endif %}</td>
-              <td>{{ row.period_start|date:"Y-m-d" }} – {{ row.period_end|final_day }}</td>
-              <td>{{ row.quantity_milli|quantity_whole }} kWh</td>
-              <td>{{ row.reason }}</td>
-            </tr>{% endfor %}</tbody>
-          </table>
-        </div>
+    <p class="report-total" id="report-total">{% if period.state == 'absent' %}No costs in this period{% else %}Total <strong>{{ period.gross_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</strong> · average <strong>{{ period.average_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</strong> per month{% endif %}</p>
+    {% if cards %}
+      <div class="report-cards">
+        {% for card in cards %}
+          <article class="report-card">
+            <h3>{% include "bills/_icon.html" with name=card.category %}{{ card.category_label }}</h3>
+            <p class="report-amount">{{ card.years.2.gross_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</p>
+            <p class="report-note">{{ card.years.2.year }} to {{ card.years.2.date_to|date:"Y-m-d" }} · {{ card.years.2.months }} month{{ card.years.2.months|pluralize }} · average {{ card.years.2.average_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</p>
+            <dl class="report-years">
+              {% for year in card.years %}<dt>{{ year.year }}</dt><dd>{{ year.gross_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}{% if forloop.last and card.difference is not None %}<small>{% if card.difference > 0 %}+{% endif %}{{ card.difference|money_whole }}{% if currency %} {{ currency }}{% endif %} against {{ card.years.1.year }}</small>{% endif %}</dd>{% endfor %}
+            </dl>
+          </article>
+        {% endfor %}
       </div>
-    {% endif %}
-    <h3>Service costs</h3>
-    <p>Invoice rounding is retained on each invoice and is not allocated to a property or service.</p>
-    <div class="table-scroll">
-      <table id="report-costs">
-        <thead><tr><th>Property</th><th>Category</th><th>Subcategory</th><th>Excluding VAT</th><th>VAT</th><th>Including VAT</th></tr></thead>
-        <tbody>{% for row in costs %}<tr>
-          <td>{{ row.property_name }}</td><td><span class="category">{% include "bills/_icon.html" with name=row.category %}{{ row.category_label }}</span></td><td>{{ row.subcategory_label|default:"—" }}</td><td class="amount">{{ row.net_minor|money_whole }} {{ row.currency }}</td><td class="amount">{{ row.vat_minor|money_whole }} {{ row.currency }}</td><td class="amount">{{ row.gross_minor|money_whole }} {{ row.currency }}</td>
-        </tr>{% empty %}<tr><td colspan="6">No approved costs match these filters.</td></tr>{% endfor %}</tbody>
-      </table>
-    </div>
-    <h3>Waste</h3>
-    <p class="waste-total" id="waste-total"><strong>Total waste cost: {{ waste_total.gross_minor|money_whole }} {{ waste_total.currency }}</strong> including VAT</p>
-    <p>Combined charges stay combined. Separately billed fraction costs and reported weights are shown independently. Weights here come from the invoices selected by invoice date. Tank emptying is included in the total.</p>
-    <div class="table-scroll">
-      <table id="waste-property-totals">
-        <caption>Waste cost by property</caption>
-        <thead><tr><th>Property</th><th>Excluding VAT</th><th>VAT</th><th>Including VAT</th></tr></thead>
-        <tbody>{% for row in waste_totals_by_property %}<tr>
-          <td>{{ row.property_name }}</td><td class="amount">{{ row.net_minor|money_whole }} {{ row.currency }}</td><td class="amount">{{ row.vat_minor|money_whole }} {{ row.currency }}</td><td class="amount">{{ row.gross_minor|money_whole }} {{ row.currency }}</td>
-        </tr>{% empty %}<tr><td colspan="4">No approved waste costs match these filters.</td></tr>{% endfor %}</tbody>
-      </table>
-    </div>
-    {% if waste_fractions or waste_general or waste_other_services %}
-      <div class="table-scroll">
-        <table id="waste-breakdown">
-          <caption>Breakdown of total waste cost and reported weights</caption>
-          <thead><tr><th>Property</th><th>Fraction or service</th><th>Cost including VAT</th><th>Reported weight</th></tr></thead>
-          <tbody>
-            {% include "bills/_waste_rows.html" with rows=waste_fractions fraction=True %}
-            {% include "bills/_waste_rows.html" with rows=waste_general fraction=False %}
-            {% include "bills/_waste_rows.html" with rows=waste_other_services fraction=False %}
-          </tbody>
-        </table>
-      </div>
-    {% endif %}
-    {% if waste_details %}
-      <details>
-        <summary>Waste invoice details</summary>
-        <p>Showing {{ waste_details|length }} of {{ waste_detail_count }} cost records, most recent first. Totals above include all matching records.</p>
-        <div class="table-scroll">
-          <table id="waste-details">
-            <thead><tr><th>Property</th><th>Invoice</th><th>Cost and billed period</th><th>Reported weights and billed periods</th></tr></thead>
-            <tbody>{% for row in waste_details %}<tr>
-              <td>{{ row.property_name }}</td>
-              <td><a href="{% url 'bills:invoice' row.invoice_id %}">{{ row.reference }}</a><small>{{ row.vendor_name }} · {{ row.invoice_date|date:"Y-m-d" }}</small>{% if row.document_id not in manual_document_ids %}<a href="{% url 'bills:source_view' row.document_id %}">View source</a>{% endif %}</td>
-              <td>{{ row.name }}{% if row.is_waste_fraction %}<small>Separately billed cost</small>{% endif %}<br>{{ row.gross_minor|money }} {{ row.currency }} including VAT<small>{{ row.net_minor|money }} excluding VAT · {{ row.vat_minor|money }} VAT</small><small>{{ row.period_start|date:"Y-m-d" }} – {{ row.period_end|final_day }}</small></td>
-              <td>{% for weight in row.weights %}{{ weight.fraction_name }}: {{ weight.quantity_milli|quantity }} {{ weight.unit }}<small>{{ weight.basis_label }} · {{ weight.period_start|date:"Y-m-d" }} – {{ weight.period_end|final_day }}</small>{% if not forloop.last %}<br>{% endif %}{% empty %}Not reported{% endfor %}</td>
-            </tr>{% endfor %}</tbody>
-          </table>
-        </div>
-      </details>
-    {% endif %}
-    {% if billed_power %}
-      <h3>Billed power (Effektavgift)</h3>
-      <p>Average of the recorded billed values for each property in the selected period. Highest and lowest show the billed month or exact period.</p>
-      <div class="table-scroll">
-        <table id="report-billed-power">
-          <thead><tr><th>Property</th><th>Average</th><th>Highest</th><th>Lowest</th></tr></thead>
-          <tbody>{% for row in billed_power_summary %}<tr>
-            <td>{{ row.property_name }}<small>{{ row.value_count }} billed value{{ row.value_count|pluralize }}</small>{% if row.unmatched_credit_count %}<small>{{ row.unmatched_credit_count }} unmatched credit{{ row.unmatched_credit_count|pluralize }} excluded from statistics; see invoice details.</small>{% endif %}</td>
-            <td class="amount">{% if row.value_count %}{{ row.average_milli|quantity }} kW{% else %}—{% endif %}</td>
-            <td>{% include "bills/_power_extreme.html" with value=row.highest other_count=row.highest_other_count %}</td>
-            <td>{% include "bills/_power_extreme.html" with value=row.lowest other_count=row.lowest_other_count %}</td>
-          </tr>{% endfor %}</tbody>
-        </table>
-      </div>
-      <details id="billed-power-details">
-        <summary>Billed power invoice details</summary>
-        <p>{{ billed_power|length }} billed power record{{ billed_power|length|pluralize }}, most recent billed periods first. Signed credits are retained here.</p>
-        <div class="table-scroll">
-          <table id="report-billed-power-details">
-            <thead><tr><th>Property</th><th>Invoice</th><th>Billed period</th><th>Billed power</th></tr></thead>
-            <tbody>{% for row in billed_power %}<tr>
-              <td>{{ row.property_name }}</td>
-              <td><a href="{% url 'bills:invoice' row.invoice_id %}">{{ row.reference }}</a><small>{{ row.vendor_name }} · {{ row.invoice_date|date:"Y-m-d" }}</small>{% if row.document_id not in manual_document_ids %}<a href="{% url 'bills:source_view' row.document_id %}{% if row.source_page %}#page={{ row.source_page }}{% endif %}">View source</a>{% endif %}</td>
-              <td>{{ row.period_start|date:"Y-m-d" }} – {{ row.period_end|final_day }}</td>
-              <td class="amount">{{ row.quantity_milli|quantity }} kW</td>
-            </tr>{% endfor %}</tbody>
-          </table>
-        </div>
-      </details>
-    {% endif %}
-    <h3>Consumption totals</h3>
-    <p>Electricity uses network readings first, with supply as a fallback. Signed corrections are retained. Billed intervals are not prorated into calendar months.</p>
-    <div class="table-scroll">
-      <table id="report-consumption">
-        <thead><tr><th>Property</th><th>Category</th><th>Subcategory</th><th>Consumption</th></tr></thead>
-        <tbody>{% for row in consumption %}<tr>
-          <td>{{ row.property_name }}</td><td><span class="category">{% include "bills/_icon.html" with name=row.utility %}{{ row.utility_label }}</span></td><td>{{ row.subcategory_label|default:"—" }}</td><td class="amount">{{ row.quantity_milli|quantity_whole }} {{ row.unit_label }}</td>
-        </tr>{% empty %}<tr><td colspan="4">No selected consumption matches these filters.</td></tr>{% endfor %}</tbody>
-      </table>
-    </div>
-    {% if breakdown %}
-      <h3>Consumption by source and basis</h3>
-      <div class="table-scroll">
-        <table id="report-basis">
-          <thead><tr><th>Property</th><th>Category</th><th>Subcategory</th><th>Source</th><th>Basis</th><th>Consumption</th></tr></thead>
-          <tbody>{% for row in breakdown %}<tr>
-            <td>{{ row.property_name }}</td><td><span class="category">{% include "bills/_icon.html" with name=row.utility %}{{ row.utility_label }}</span></td><td>{{ row.subcategory_label|default:"—" }}</td><td>{{ row.source_label }}{% if row.source_selection == 'supply_fallback' %} (fallback){% endif %}</td><td>{{ row.basis_label }}</td><td class="amount">{{ row.quantity_milli|quantity_whole }} {{ row.unit_label }}</td>
-          </tr>{% endfor %}</tbody>
-        </table>
-      </div>
+    {% else %}
+      <p>No approved costs match these filters.</p>
     {% endif %}
   {% endif %}
 {% endblock %}
