@@ -109,7 +109,7 @@ conflict instead of silently counting the bill twice.
 
 ## Approved invoices and corrections
 
-**Invoices** lists approved records and filters by property, service and an inclusive
+**Invoices** lists approved records and filters by property, vendor and an inclusive
 invoice-date range. Filters apply when changed. Each row shows the invoice total and
 groups allocations by property, showing each property name once.
 Detail pages show service costs, consumption, billing periods, reviewer and approval

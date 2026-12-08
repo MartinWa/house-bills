@@ -26,7 +26,7 @@ the admin, subject to model permissions.
 Configure houses under **Properties**, then vendors with their identification numbers,
 invoice formats and invoice property rules. **Administration** and **Sign out** are in
 the header's **User** menu. See [configuration and the data model](data-model.md). The
-domain app is `bills`. Sign-in opens **Invoices**, with property, service and
+domain app is `bills`. Sign-in opens **Invoices**, with property, vendor and
 invoice-date filters.
 
 Use **Upload invoice** on **Documents** to choose and upload a PDF directly. Documents

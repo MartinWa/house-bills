@@ -541,7 +541,7 @@ def test_request_field_count_boundary(settings, encoding):
 
 
 def test_supported_upload_approval_list_detail_and_private_original(client, configured, tmp_path):
-    actor, _, houses = configured
+    actor, vendor, houses = configured
     document, pdf = upload(client, tmp_path)
     invoice = approved(client, document)
     assert invoice.status == "approved" and invoice.review_revision == 1
@@ -570,10 +570,11 @@ def test_supported_upload_approval_list_detail_and_private_original(client, conf
     assert f'href="/documents/{document.pk}/view/"' not in detail
     assert f'href="/documents/{document.pk}/source/"' not in detail
     for house in houses:
-        listing = client.get("/invoices/", {"property": house.pk, "service": "electricity"})
+        listing = client.get("/invoices/", {"property": house.pk, "vendor": vendor.pk})
         assert listing.status_code == 200 and listing.context["page"].paginator.count == 1
         assert b"880003" in listing.content
-    assert client.get("/invoices/", {"service": "water"}).context["page"].paginator.count == 0
+    other = Vendor.objects.create(name="Other Synthetic Vendor", slug="other-vendor")
+    assert client.get("/invoices/", {"vendor": other.pk}).context["page"].paginator.count == 0
     assert client.get("/invoices/", {"property": "999999"}).context["form"].errors
     for route, disposition in (("source", "attachment"), ("view", "inline")):
         response = client.get(f"/documents/{document.pk}/{route}/")
