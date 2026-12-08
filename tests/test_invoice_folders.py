@@ -4,7 +4,7 @@ from urllib.parse import parse_qs
 import pytest
 from django.test import Client
 
-from bills.models import Document
+from bills.models import Document, Vendor
 from bills.storage import private_path
 
 from . import test_reporting, test_review
@@ -89,17 +89,23 @@ def test_manual_folder_counts_cover_all_pages_and_keep_years_ordered(ledger, cli
     assert 'aria-label="Pagination"' not in page
 
 
-def test_folder_filters_preserve_view_and_join_the_same_allocation(ledger, client):
+def test_folder_filters_preserve_view_and_combine_property_with_vendor(ledger, client):
     client.force_login(ledger["actor"])
     first, second = ledger["houses"]
     invoice = ledger["make"](
         [allocation(first, service="water"), allocation(second, service="waste")],
         source=Document.Source.MANUAL,
     )
+    other_vendor = Vendor.objects.create(name="Other Synthetic Vendor", slug="other-vendor")
+    ledger["make"](
+        [allocation(first, service="water")],
+        source=Document.Source.MANUAL,
+        issuer=other_vendor,
+    )
     query = {
         "view": "folders",
         "property": first.pk,
-        "service": "water",
+        "vendor": ledger["vendor"].pk,
         "date_from": "2024-03-05",
         "date_to": "2024-03-05",
         "page": 3,
@@ -113,22 +119,24 @@ def test_folder_filters_preserve_view_and_join_the_same_allocation(ledger, clien
     for view, key in (("list", "list_query"), ("folders", "folders_query")):
         params = parse_qs(response.context[key])
         assert params["view"] == [view] and "page" not in params
-        assert params["property"] == [str(first.pk)] and params["service"] == ["water"]
+        assert params["property"] == [str(first.pk)]
+        assert params["vendor"] == [str(ledger["vendor"].pk)]
 
-    for changes in (
-        {"service": "waste"},
-        {"date_from": "2024-03-06", "date_to": "2024-03-06"},
-    ):
-        response = client.get("/invoices/", {**query, **changes})
-        assert response.context["manual_count"] == 0
-        assert b"No approved invoices match" in response.content
+    response = client.get("/invoices/", {**query, "vendor": other_vendor.pk})
+    assert f'href="/invoices/{invoice.pk}/"' not in response.content.decode()
+
+    response = client.get(
+        "/invoices/", {**query, "date_from": "2024-03-06", "date_to": "2024-03-06"}
+    )
+    assert response.context["manual_count"] == 0
+    assert b"No approved invoices match" in response.content
 
 
 @pytest.mark.parametrize(
     "filters",
     [
         {"property": "999999"},
-        {"service": "unknown"},
+        {"vendor": "999999"},
         {"date_from": "2024-03-06", "date_to": "2024-03-05"},
     ],
 )

@@ -323,13 +323,10 @@ def invoices(request):
         .order_by("-invoice_date", "-pk")
     )
     if form.is_valid():
-        allocations = {}
         if form.cleaned_data["property"]:
-            allocations["sections__property"] = form.cleaned_data["property"]
-        if form.cleaned_data["service"]:
-            allocations["sections__category"] = form.cleaned_data["service"]
-        if allocations:
-            records = records.filter(**allocations).distinct()
+            records = records.filter(sections__property=form.cleaned_data["property"]).distinct()
+        if form.cleaned_data["vendor"]:
+            records = records.filter(vendor=form.cleaned_data["vendor"])
         if form.cleaned_data["date_from"]:
             records = records.filter(invoice_date__gte=form.cleaned_data["date_from"])
         if form.cleaned_data["date_to"]:
