@@ -1,0 +1,99 @@
+{% extends "bills/base.html" %}
+{% load bill_values %}
+{% block title %}Consumption · House Bills{% endblock %}
+{% block content %}
+  <div class="report-head">
+    <h2>Consumption</h2>
+    {% include "bills/_report_property.html" %}
+  </div>
+  {% include "bills/_report_nav.html" %}
+  {% include "bills/_report_toolbar.html" %}
+  {% if unavailable %}
+    <p role="alert">Reports are unavailable. Try again shortly.</p>
+  {% elif not form.errors %}
+    <p class="report-total" id="report-total">{% if consumption_totals %}Total {% for total in consumption_totals %}{% if not forloop.first %} · {% endif %}<strong>{{ total.quantity_milli|quantity_whole }} {{ total.unit_label }}</strong> {{ total.utility_label|lower }}{% endfor %}{% else %}No consumption in this period{% endif %}</p>
+    <div class="report-tabs">
+      <div class="report-pills" role="group" aria-label="Consumption view">
+        <label class="report-pill"><input type="radio" name="consumption-view" id="consumption-totals" checked>Totals</label>
+        <label class="report-pill"><input type="radio" name="consumption-view" id="consumption-source">By source</label>
+        <label class="report-pill"><input type="radio" name="consumption-view" id="consumption-power">Billed power</label>
+      </div>
+      <section class="report-panel" data-tab="consumption-totals" aria-label="Consumption totals">
+        {% for series in monthly %}
+          <div class="table-scroll">
+            <table class="report-bars">
+              <caption>{{ series.utility_label }} in {{ series.unit_label }}</caption>
+              <thead><tr><th scope="col">Month</th><th scope="col" class="report-legend">{% for year in years %}<span class="report-legend-item"><span class="report-swatch report-bar-year{{ forloop.counter0 }}"></span>{{ year }}</span>{% endfor %}</th><th scope="col" class="report-focus-head">{{ years|last }}</th></tr></thead>
+              <tbody>{% for row in series.bars %}{% include "bills/_report_month_quantity_bars.html" with row=row unit=series.unit_label %}{% endfor %}</tbody>
+            </table>
+          </div>
+        {% endfor %}
+        {% if issues %}
+          <div class="notice" role="alert">
+            <p>Some electricity consumption needs review and is excluded from the totals. Network readings are used where available; supply is a fallback for periods without network readings.</p>
+            <div class="table-scroll">
+              <table>
+                <caption>Electricity consumption needing review</caption>
+                <thead><tr><th>Property</th><th>Invoice and source</th><th>Billed period</th><th>Consumption</th><th>Reason</th></tr></thead>
+                <tbody>{% for row in issues %}<tr>
+                  <td>{{ row.property_name }}</td>
+                  <td><a href="{% url 'bills:invoice' row.invoice_id %}">{{ row.reference }}</a><small>{{ row.source_label }}</small><a href="{% url 'bills:review' row.document_id %}">Review invoice</a>{% if row.document_id not in manual_document_ids %} · <a href="{% url 'bills:source_view' row.document_id %}{% if row.source_page %}#page={{ row.source_page }}{% endif %}">View source</a>{% endif %}</td>
+                  <td>{{ row.period_start|date:"Y-m-d" }} – {{ row.period_end|final_day }}</td>
+                  <td>{{ row.quantity_milli|quantity_whole }} kWh</td>
+                  <td>{{ row.reason }}</td>
+                </tr>{% endfor %}</tbody>
+              </table>
+            </div>
+          </div>
+        {% endif %}
+        <div class="table-scroll">
+          <table id="report-consumption">
+            <thead><tr><th>Property</th><th>Category</th><th>Subcategory</th><th>Consumption</th></tr></thead>
+            <tbody>{% for row in consumption %}<tr>
+              <td>{{ row.property_name }}</td><td><span class="category">{% include "bills/_icon.html" with name=row.utility %}{{ row.utility_label }}</span></td><td>{{ row.subcategory_label|default:"—" }}</td><td class="amount">{{ row.quantity_milli|quantity_whole }} {{ row.unit_label }}</td>
+            </tr>{% empty %}<tr><td colspan="4">No selected consumption matches these filters.</td></tr>{% endfor %}</tbody>
+          </table>
+        </div>
+      </section>
+      <section class="report-panel" data-tab="consumption-source" aria-label="Consumption by source and basis">
+        <div class="table-scroll">
+          <table id="report-basis">
+            <thead><tr><th>Property</th><th>Category</th><th>Subcategory</th><th>Source</th><th>Basis</th><th>Consumption</th></tr></thead>
+            <tbody>{% for row in breakdown %}<tr>
+              <td>{{ row.property_name }}</td><td><span class="category">{% include "bills/_icon.html" with name=row.utility %}{{ row.utility_label }}</span></td><td>{{ row.subcategory_label|default:"—" }}</td><td>{{ row.source_label }}{% if row.source_selection == 'supply_fallback' %} (fallback){% endif %}</td><td>{{ row.basis_label }}</td><td class="amount">{{ row.quantity_milli|quantity_whole }} {{ row.unit_label }}</td>
+            </tr>{% empty %}<tr><td colspan="6">No selected consumption matches these filters.</td></tr>{% endfor %}</tbody>
+          </table>
+        </div>
+      </section>
+      <section class="report-panel" data-tab="consumption-power" aria-label="Billed power">
+        <p>Billed power (Effektavgift): average of the recorded billed values for each property in the selected period. Highest and lowest show the billed month or exact period.</p>
+        <div class="table-scroll">
+          <table id="report-billed-power">
+            <thead><tr><th>Property</th><th>Average</th><th>Highest</th><th>Lowest</th></tr></thead>
+            <tbody>{% for row in billed_power_summary %}<tr>
+              <td>{{ row.property_name }}<small>{{ row.value_count }} billed value{{ row.value_count|pluralize }}</small>{% if row.unmatched_credit_count %}<small>{{ row.unmatched_credit_count }} unmatched credit{{ row.unmatched_credit_count|pluralize }} excluded from statistics; see invoice details.</small>{% endif %}</td>
+              <td class="amount">{% if row.value_count %}{{ row.average_milli|quantity }} kW{% else %}—{% endif %}</td>
+              <td>{% include "bills/_power_extreme.html" with value=row.highest other_count=row.highest_other_count %}</td>
+              <td>{% include "bills/_power_extreme.html" with value=row.lowest other_count=row.lowest_other_count %}</td>
+            </tr>{% empty %}<tr><td colspan="4">No billed power values match these filters.</td></tr>{% endfor %}</tbody>
+          </table>
+        </div>
+        <details id="billed-power-details">
+          <summary>Billed power invoice details</summary>
+          <p>{{ billed_power|length }} billed power record{{ billed_power|length|pluralize }}, most recent billed periods first. Signed credits are retained here.</p>
+          <div class="table-scroll">
+            <table id="report-billed-power-details">
+              <thead><tr><th>Property</th><th>Invoice</th><th>Billed period</th><th>Billed power</th></tr></thead>
+              <tbody>{% for row in billed_power %}<tr>
+                <td>{{ row.property_name }}</td>
+                <td><a href="{% url 'bills:invoice' row.invoice_id %}">{{ row.reference }}</a><small>{{ row.vendor_name }} · {{ row.invoice_date|date:"Y-m-d" }}</small>{% if row.document_id not in manual_document_ids %}<a href="{% url 'bills:source_view' row.document_id %}{% if row.source_page %}#page={{ row.source_page }}{% endif %}">View source</a>{% endif %}</td>
+                <td>{{ row.period_start|date:"Y-m-d" }} – {{ row.period_end|final_day }}</td>
+                <td class="amount">{{ row.quantity_milli|quantity }} kW</td>
+              </tr>{% endfor %}</tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </div>
+  {% endif %}
+{% endblock %}

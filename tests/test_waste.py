@@ -93,9 +93,9 @@ def test_combined_cost_and_optional_weights_remain_independent(ledger, client, q
     assert len(detail["weights"]) == len(weights)
     assert all(row["invoice_id"] == invoice.pk for row in detail["weights"])
     client.force_login(ledger["actor"])
-    page = client.get(reverse("bills:reports"))
+    page = client.get(reverse("bills:reports_waste"))
     assert page.status_code == 200
-    assert b"Total waste cost: 250 SEK" in page.content
+    assert b"Total waste cost" in page.content and b"250 SEK" in page.content
     assert b"General / combined waste" in page.content
     assert b"Not reported" in page.content
     if quantities == (0, 0):

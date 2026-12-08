@@ -220,9 +220,14 @@ def check_ingestion_http():
         assert response.status == 200 and b"100,000 kWh" in response.read()
     with request("/reports/") as response:
         report = response.read()
-        assert response.status == 200 and b"100 kWh" in report
-        assert b"Electricity supply (fallback)" in report and b"125 SEK" in report
+        assert response.status == 200 and b'class="report-total"' in report
         assert "no-store" in response.headers["Cache-Control"]
+    with request("/reports/consumption/") as response:
+        report = response.read()
+        assert response.status == 200 and b"100 kWh" in report
+        assert b"Electricity supply (fallback)" in report
+    with request("/reports/costs/") as response:
+        assert response.status == 200 and b"125 SEK" in response.read()
     corrected = review_values(review_path)
     corrected["usages-0-quantity_milli"] = "101,125"
     corrected["note"] = "Synthetic production consumption correction."
@@ -232,7 +237,7 @@ def check_ingestion_http():
         assert response.status == 409 and b"Your entries are retained" in response.read()
     invoice.refresh_from_db()
     assert invoice.review_revision == 2 and Usage.objects.get().quantity_milli == 101125
-    with request("/reports/") as response:
+    with request("/reports/consumption/") as response:
         report = response.read()
         assert response.status == 200 and b"101 kWh" in report and b"100 kWh" not in report
     with post_review(
@@ -308,15 +313,20 @@ def check_ingestion_http():
     assert Usage.objects.get(section__invoice__document=failed).quantity_milli == -1250
     with request(manual_location) as response:
         assert response.status == 200 and b"-1,250 m" in response.read()
-    with request("/reports/") as response:
+    with request("/reports/consumption/") as response:
         report = response.read()
         assert response.status == 200 and b"100 kWh" in report and b"-1 m" in report
-        assert b"-10 SEK" in report
-    with request("/reports/?date_from=2024-02-15&date_to=2024-02-15") as response:
-        report = response.read()
-        assert response.status == 200 and b"No approved costs" in report and b"100 kWh" in report
+    with request("/reports/costs/") as response:
+        assert response.status == 200 and b"credit -10" in response.read()
+    with request("/reports/costs/?date_from=2024-02-15&date_to=2024-02-15") as response:
+        assert response.status == 200 and b"No approved costs" in response.read()
+    with request("/reports/consumption/?date_from=2024-02-15&date_to=2024-02-15") as response:
+        assert response.status == 200 and b"100 kWh" in response.read()
     for path in (
         "/reports/",
+        "/reports/costs/",
+        "/reports/consumption/",
+        "/reports/waste/",
         "/invoices/",
         invoice_location,
         manual_path,

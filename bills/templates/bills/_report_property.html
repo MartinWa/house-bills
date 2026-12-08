@@ -1,0 +1,8 @@
+<form method="get" class="report-property" data-auto-filter>
+  {% if form.date_from.value %}<input type="hidden" name="date_from" value="{{ form.date_from.value }}">{% endif %}
+  {% if form.date_to.value %}<input type="hidden" name="date_to" value="{{ form.date_to.value }}">{% endif %}
+  {% if request.GET.service %}<input type="hidden" name="service" value="{{ request.GET.service }}">{% endif %}
+  <label class="visually-hidden" for="{{ form.property.id_for_label }}">Property</label>{{ form.property }}
+  <noscript><button type="submit">Filter</button></noscript>
+  <span class="visually-hidden" role="status" data-filter-status></span>
+</form>
