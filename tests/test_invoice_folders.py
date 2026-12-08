@@ -123,6 +123,7 @@ def test_folder_filters_preserve_view_and_combine_property_with_vendor(ledger, c
         assert params["vendor"] == [str(ledger["vendor"].pk)]
 
     response = client.get("/invoices/", {**query, "vendor": other_vendor.pk})
+    assert response.context["manual_count"] == 1
     assert f'href="/invoices/{invoice.pk}/"' not in response.content.decode()
 
     response = client.get(

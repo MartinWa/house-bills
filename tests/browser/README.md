@@ -29,7 +29,7 @@ with billed months and expandable invoice details, separately from kWh consumpti
 
 Design checks cover the Invoices landing page, User menu and sign out, upload within
 Documents with a direct file picker and a fallback without JavaScript, automatic
-property/service/date filters, the default attention queue and All/Done status filters,
+property/vendor/date filters, the default attention queue and All/Done status filters,
 and desktop/mobile layout. Review starts from approved values and offers a newer
 extraction only inside review. Reports show rounded totals and distinct PDF/manual
 invoice counts. Manual entries have one source explanation and leave the queue after
