@@ -3,6 +3,6 @@
   "private": true,
   "description": "Synthetic browser checks; no application frontend build",
   "devDependencies": {
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   }
 }
