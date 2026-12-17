@@ -73,13 +73,16 @@ class InvoiceFilterForm(DateRangeFilterForm):
 
 
 class ReportFilterForm(DateRangeFilterForm):
-    field_order = ["property", "date_from", "date_to"]
+    field_order = ["property", "service", "date_from", "date_to"]
 
     property = forms.ModelChoiceField(
         label="Property",
         queryset=Property.objects.all(),
         required=False,
         empty_label="All properties",
+    )
+    service = forms.ChoiceField(
+        label="Category", choices=[("", "All categories"), *Category.choices], required=False
     )
 
 

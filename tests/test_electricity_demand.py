@@ -305,7 +305,7 @@ def test_retained_split_previews_applies_once_and_keeps_corrections_history_and_
     assert report["issues"] == []
     assert report["total_invoices"] == 1
     client.force_login(actor)
-    response = client.get(reverse("bills:reports"))
+    response = client.get(reverse("bills:reports_consumption"))
     assert response.status_code == 200
     assert b"Effektavgift" in response.content and b"3,000 kW" in response.content
     detail = client.get(reverse("bills:invoice", args=[invoice.pk]))

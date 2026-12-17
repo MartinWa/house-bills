@@ -22,6 +22,9 @@ urlpatterns = [
     path("invoices/manual/", views.manual_invoice, name="manual_invoice"),
     path("invoices/<int:pk>/", views.invoice, name="invoice"),
     path("reports/", views.reports, name="reports"),
+    path("reports/costs/", views.reports_costs, name="reports_costs"),
+    path("reports/consumption/", views.reports_consumption, name="reports_consumption"),
+    path("reports/waste/", views.reports_waste, name="reports_waste"),
     path("invoices/coverage/", views.invoice_coverage, name="invoice_coverage"),
     path(
         "invoices/coverage/vendor/<int:vendor_id>/<str:month>/not-sent/",

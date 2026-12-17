@@ -1,12 +1,35 @@
 """Reuse approved selections within a query-only reporting snapshot."""
 
 import re
+import threading
 from collections import defaultdict
 from datetime import date, timedelta
 
 from .waste_reporting import ReportTooBroad
 
 MAX_FACTS = 100_000
+MAX_GROUPS = 10_000
+MAX_SELECTION_ENTRIES = 8
+# Any write to these tables can move the canonical electricity selection or the
+# labels it carries. No status filter: a wider marker only costs a re-read.
+SELECTION_MARKER = """
+SELECT (SELECT count(*) FROM bills_invoice),
+       (SELECT coalesce(max(approved_at), '') FROM bills_invoice),
+       (SELECT coalesce(sum(review_revision), 0) FROM bills_invoice),
+       (SELECT count(*) FROM bills_usage),
+       (SELECT coalesce(sum(quantity_milli), 0) FROM bills_usage),
+       (SELECT coalesce(sum(unixepoch(start) + unixepoch(end)), 0) FROM bills_usage),
+       (SELECT count(*) FROM bills_billingsection),
+       (SELECT group_concat(property_id, '|') FROM bills_billingsection),
+       (SELECT coalesce(sum(net_minor), 0) FROM bills_billingsection),
+       (SELECT coalesce(sum(vat_minor), 0) FROM bills_billingsection),
+       (SELECT coalesce(sum(gross_minor), 0) FROM bills_billingsection),
+       (SELECT group_concat(name, '|') FROM bills_property),
+       (SELECT group_concat(name, '|') FROM bills_vendor),
+       (SELECT group_concat(name, '|') FROM bills_subcategory)
+"""
+SELECTION_CACHE = {}
+SELECTION_LOCK = threading.Lock()
 
 
 def bounded_facts(rows):
@@ -20,6 +43,43 @@ def bounded_query(reader, sql, params):
     """Read at most one row past the bound so the count is checked before loading."""
     rows = reader.execute(f"{sql} LIMIT {MAX_FACTS + 1}", params)
     return bounded_facts(dict(row) for row in rows)
+
+
+def exact_total(rows, field):
+    """Reported money and quantities are unknown as soon as one contributing row is."""
+    return (
+        sum(row[field] for row in rows)
+        if rows and all(row[field] is not None for row in rows)
+        else None
+    )
+
+
+def grouped(rows, keys):
+    result = defaultdict(list)
+    for row in rows:
+        result[tuple(row.get(key) for key in keys)].append(row)
+        if len(result) > MAX_GROUPS:
+            raise ReportTooBroad("10,000 analytical groups")
+    return result
+
+
+def cached_selection(snapshot, sql, params):
+    """Reuse undated canonical selection rows until any contributing fact moves."""
+    database = snapshot.execute("PRAGMA database_list").fetchone()[2]
+    marker = tuple(snapshot.execute(SELECTION_MARKER).fetchone()) if database else None
+    key = (database, tuple(snapshot.properties))
+    with SELECTION_LOCK:
+        entry = SELECTION_CACHE.get(key) if marker is not None else None
+    if entry is not None and entry[0] == marker:
+        return [dict(row) for row in entry[1]]
+    rows = bounded_facts(dict(row) for row in snapshot.execute(sql, params))
+    if marker is None:
+        return rows
+    with SELECTION_LOCK:
+        if len(SELECTION_CACHE) >= MAX_SELECTION_ENTRIES:
+            SELECTION_CACHE.clear()
+        SELECTION_CACHE[key] = (marker, rows)
+    return rows
 
 
 class ReportingSnapshot:
@@ -76,12 +136,11 @@ class ReportingSnapshot:
                 if self.date_scope.get(name):
                     condition += f" AND {clause}"
                     params.append(self.date_scope[name].isoformat())
-            self.cache[key] = bounded_facts(
-                dict(row)
-                for row in self.execute(
-                    f"SELECT * FROM {source} WHERE {condition} LIMIT {MAX_FACTS + 1}", params
-                )
-            )
+            sql = f"SELECT * FROM {source} WHERE {condition} LIMIT {MAX_FACTS + 1}"
+            if table == "reporting_electricity_selection" and not self.date_scope:
+                self.cache[key] = cached_selection(self, sql, params)
+            else:
+                self.cache[key] = bounded_facts(dict(row) for row in self.execute(sql, params))
         return self.cache[key]
 
     def facts(self, kind):
