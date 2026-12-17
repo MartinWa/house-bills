@@ -8,7 +8,7 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    - cron: "23 6 * * 1"
+    - cron: "23 6 * * *"
 
 permissions:
   contents: read
@@ -187,7 +187,7 @@ jobs:
           tags: house-bills:ci
           no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           cache-from: type=gha,scope=ci-production
-          cache-to: type=gha,scope=ci-production,mode=max
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=ci-production,mode=max' || '' }}
           github-token: ""
       - name: Verify linked runtime, startup migrations and non-root HTTP serving
         run: |

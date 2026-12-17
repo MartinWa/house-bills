@@ -108,9 +108,10 @@ The production probe uses a read-only root filesystem, no network and disposable
 HTTPS/proxy behavior, static assets, upload, manual review, approval, corrections,
 duplicates, reporting and private sources. It also backs up the populated instance and
 starts a separate restored instance with migrations disabled. Tests, browser dependencies
-and private state must be absent from production. Weekly and manual CI rebuilds bypass
-the image cache; every release build runs without cache, so a published image is always
-built from scratch and carries the current OS packages.
+and private state must be absent from production. Daily and manual CI rebuilds bypass
+the image cache, and a pull request only restores the production cache, so a stale cached
+package layer cannot outlive a refresh. Every release build runs without cache, so a
+published image is always built from scratch and carries the current OS packages.
 
 Separate **Dependency review**, **zizmor** and **Scorecard** workflows audit dependency
 changes, workflow security and repository posture. Actions are pinned by full commit SHA.
