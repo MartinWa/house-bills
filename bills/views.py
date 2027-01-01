@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -18,6 +18,8 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from filelock import Timeout
 
 from . import parser_profiles
+from .analytics_reporting import read_costs_report, read_overview_report, shift_year
+from .categories import CATEGORY_LABELS
 from .content_review import CONTENT_REVIEW_STATES
 from .deleting import StaleDeletionError, deletion_token
 from .deleting import delete_document as remove_document
@@ -56,7 +58,7 @@ from .presentation import (
 )
 from .processing import parse_document
 from .releases import update_available
-from .reporting import read_report
+from .reporting import read_consumption_page, read_waste_page, report_filters
 from .review_edits import REVIEW_LIMITS
 from .review_forms import ReviewForms
 from .reviewing import ReviewContext, attempt_warnings, current_review_context, pending_attempt
@@ -360,28 +362,80 @@ def invoices(request):
     )
 
 
-@never_cache
-@require_GET
-def reports(request):
+def _previous_month(today):
+    """The whole month before today, because the current one is usually not billed yet."""
+    end = today.replace(day=1) - timedelta(days=1)
+    return end.replace(day=1), end
+
+
+def _report_presets(request, url_name):
+    """One period link per preset; custom dates are what the form fields already give."""
+    today = datetime.now(UTC).date()
+    spans = [
+        ("Last month", *_previous_month(today)),
+        ("This year", today.replace(month=1, day=1), today),
+        ("Last 12 months", shift_year(today, today.year - 1) + timedelta(days=1), today),
+        ("3 years", date(today.year - 2, 1, 1), today),
+        ("All", None, None),
+    ]
+    query = request.GET.copy()
+    query.pop("page", None)
+    presets = []
+    for label, start, end in spans:
+        target = query.copy()
+        target.pop("date_from", None)
+        target.pop("date_to", None)
+        if start:
+            target["date_from"] = start.isoformat()
+            target["date_to"] = end.isoformat()
+        presets.append(
+            {
+                "label": label,
+                "url": reverse(url_name) + (f"?{target.urlencode()}" if target else ""),
+                "active": target.get("date_from") == query.get("date_from")
+                and target.get("date_to") == query.get("date_to"),
+            }
+        )
+    return presets
+
+
+def _category_pills(request, url_name):
+    """One pill per cost category; the filter that used to be a select."""
+    active = request.GET.get("service") or ""
+    pills = []
+    for value, label in [(None, "All"), *CATEGORY_LABELS.items()]:
+        query = request.GET.copy()
+        query.pop("page", None)
+        if value:
+            query["service"] = value
+        else:
+            query.pop("service", None)
+        pills.append(
+            {
+                "label": label,
+                "url": reverse(url_name) + (f"?{query.urlencode()}" if query else ""),
+                "active": active == (value or ""),
+            }
+        )
+    return pills
+
+
+def _report_page(request, template, url_name, read, *, category=True):
+    """One filter toolbar and one shared error path for every report section."""
     form = ReportFilterForm(request.GET)
-    report = {
-        "costs": [],
-        "consumption": [],
-        "breakdown": [],
-        "issues": [],
-        "total_invoices": 0,
-        "pdf_invoices": 0,
-        "manual_invoices": 0,
-        "manual_document_ids": [],
-    }
-    unavailable, status = False, 200
+    if not category:
+        form.fields.pop("service")
+    context, unavailable, status = {}, False, 200
     if form.is_valid():
         property = form.cleaned_data["property"]
         try:
-            report = read_report(
-                property_id=property.pk if property else None,
-                date_from=form.cleaned_data["date_from"],
-                date_to=form.cleaned_data["date_to"],
+            context = read(
+                filters=report_filters(
+                    property.pk if property else None,
+                    form.cleaned_data.get("service") or None,
+                    form.cleaned_data["date_from"],
+                    form.cleaned_data["date_to"],
+                )
             )
         except ReportTooBroad as exc:
             form.add_error(None, exc)
@@ -390,11 +444,56 @@ def reports(request):
             unavailable, status = True, 503
     else:
         status = 400
-    return render(
+    nav = request.GET.copy()
+    nav.pop("service", None)
+    nav.pop("page", None)
+    context.update(
+        form=form,
+        unavailable=unavailable,
+        section=url_name.removeprefix("bills:"),
+        clear_url=url_name,
+        nav_query=nav.urlencode(),
+        presets=_report_presets(request, url_name),
+        category_pills=_category_pills(request, url_name),
+    )
+    return render(request, template, context, status=status)
+
+
+@never_cache
+@require_GET
+def reports(request):
+    return _report_page(request, "bills/reports.html", "bills:reports", read_overview_report)
+
+
+@never_cache
+@require_GET
+def reports_costs(request):
+    return _report_page(
+        request, "bills/reports_costs.html", "bills:reports_costs", read_costs_report
+    )
+
+
+@never_cache
+@require_GET
+def reports_consumption(request):
+    return _report_page(
         request,
-        "bills/reports.html",
-        {"form": form, "unavailable": unavailable, **report},
-        status=status,
+        "bills/reports_consumption.html",
+        "bills:reports_consumption",
+        read_consumption_page,
+        category=False,
+    )
+
+
+@never_cache
+@require_GET
+def reports_waste(request):
+    return _report_page(
+        request,
+        "bills/reports_waste.html",
+        "bills:reports_waste",
+        read_waste_page,
+        category=False,
     )
 
 

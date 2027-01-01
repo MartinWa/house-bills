@@ -10,17 +10,19 @@ from decimal import Decimal, localcontext
 
 from .categories import CATEGORY_LABELS
 from .power_reporting import summarize_billed_power
-from .reporting import reporting_reader
+from .reporting import read_invoice_counts, reporting_reader
 from .reporting_data import (
+    MAX_GROUPS,
     ReportingSnapshot,
     calendar_value,
+    exact_total,
+    grouped,
     interval_coverage,
     matches,
     surviving_intervals,
 )
 from .waste_reporting import ReportTooBroad
 
-MAX_GROUPS = 10_000
 MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 UNITS = {"electricity": "kWh", "water": "m3", "waste": "kg"}
 REASON_LABELS = {
@@ -79,23 +81,6 @@ def validate_analytics_dates(filters):
         from .api.errors import invalid_parameter
 
         invalid_parameter("date_to", "December 9999 has no representable exclusive endpoint.")
-
-
-def exact_total(rows, field):
-    return (
-        sum(row[field] for row in rows)
-        if rows and all(row[field] is not None for row in rows)
-        else None
-    )
-
-
-def grouped(rows, keys):
-    result = defaultdict(list)
-    for row in rows:
-        result[tuple(row.get(key) for key in keys)].append(row)
-        if len(result) > MAX_GROUPS:
-            raise ReportTooBroad("10,000 analytical groups")
-    return result
 
 
 def available_metrics(reader, filters):
@@ -819,86 +804,456 @@ def merged_periods(rows):
 
 
 def read_unit_costs(*, filters):
+    with reporting_reader() as database:
+        return read_unit_costs_in(ReportingSnapshot(database, filters), filters)
+
+
+def read_unit_costs_in(reader, filters):
     from .api_reporting import labels, report_labels, resolved_filters
 
-    with reporting_reader() as database:
-        reader = ReportingSnapshot(database, filters)
-        validate_catalogue(reader, filters)
-        if not (filters.get("date_from") and filters.get("date_to")):
-            periods = [
-                (row["period_start"], row["period_end"])
-                for kind in ("costs", "consumption", "issues")
-                for row in reader.selected(filters, kind, billed_costs=kind == "costs")
-                if row["period_start"]
-                and row["period_end"]
-                and (kind != "costs" or row["category"] in UNITS)
-            ]
-            if periods:
-                filters = {
-                    **filters,
-                    "date_from": filters.get("date_from")
-                    or date.fromisoformat(min(start for start, _ in periods)),
-                    "date_to": filters.get("date_to")
-                    or date.fromisoformat(max(end for _, end in periods)) - timedelta(days=1),
-                }
-        filters = resolved_filters(reader, filters, "consumption")
-        catalogue = {
-            row["key"]: dict(row)
-            for row in reader.execute("SELECT key, name, is_waste_fraction FROM bills_subcategory")
-        }
-        costs = [
-            row
-            for row in reader.selected(filters, "costs", dates=False)
-            if matches(row, filters, usage=True)
-            # Without an approved period, an allocation cannot safely be placed
-            # outside the selected interval, even when its invoice date is later.
-            or not row["period_start"]
-            or not row["period_end"]
+    validate_catalogue(reader, filters)
+    if not (filters.get("date_from") and filters.get("date_to")):
+        periods = [
+            (row["period_start"], row["period_end"])
+            for kind in ("costs", "consumption", "issues")
+            for row in reader.selected(filters, kind, billed_costs=kind == "costs")
+            if row["period_start"]
+            and row["period_end"]
+            and (kind != "costs" or row["category"] in UNITS)
         ]
-        quantity_rows = reader.selected(filters, "consumption")
-        identities = {}
-        cost_groups, quantity_groups = defaultdict(list), defaultdict(list)
-        for row in costs:
-            utility = row["category"]
-            if utility not in UNITS:
-                continue
-            fraction = row["subcategory"] if utility == "waste" else ""
-            key = (row["property_id"], utility, UNITS[utility], fraction, row["currency"])
-            identities[key] = {
+        if periods:
+            filters = {
+                **filters,
+                "date_from": filters.get("date_from")
+                or date.fromisoformat(min(start for start, _ in periods)),
+                "date_to": filters.get("date_to")
+                or date.fromisoformat(max(end for _, end in periods)) - timedelta(days=1),
+            }
+    filters = resolved_filters(reader, filters, "consumption")
+    catalogue = {
+        row["key"]: dict(row)
+        for row in reader.execute("SELECT key, name, is_waste_fraction FROM bills_subcategory")
+    }
+    costs = [
+        row
+        for row in reader.selected(filters, "costs", dates=False)
+        if matches(row, filters, usage=True)
+        # Without an approved period, an allocation cannot safely be placed
+        # outside the selected interval, even when its invoice date is later.
+        or not row["period_start"]
+        or not row["period_end"]
+    ]
+    quantity_rows = reader.selected(filters, "consumption")
+    identities = {}
+    cost_groups, quantity_groups = defaultdict(list), defaultdict(list)
+    for row in costs:
+        utility = row["category"]
+        if utility not in UNITS:
+            continue
+        fraction = row["subcategory"] if utility == "waste" else ""
+        key = (row["property_id"], utility, UNITS[utility], fraction, row["currency"])
+        identities[key] = {
+            "property_id": row["property_id"],
+            "property_name": row["property_name"],
+            "utility": utility,
+            "unit": UNITS[utility],
+            "subcategory": fraction,
+            "currency": row["currency"],
+        }
+        cost_groups[key].append(row)
+    for row in quantity_rows:
+        fraction = row["subcategory"] if row["utility"] == "waste" else ""
+        key = (row["property_id"], row["utility"], row["unit"], fraction, "SEK")
+        identities.setdefault(
+            key,
+            {
                 "property_id": row["property_id"],
                 "property_name": row["property_name"],
-                "utility": utility,
-                "unit": UNITS[utility],
+                "utility": row["utility"],
+                "unit": row["unit"],
                 "subcategory": fraction,
-                "currency": row["currency"],
+                "currency": "SEK",
+            },
+        )
+        quantity_groups[key].append(row)
+    if len(identities) > MAX_GROUPS:
+        raise ReportTooBroad("10,000 aligned unit-cost groups")
+    groups = [
+        alignment_group(
+            reader, filters, identities[key], cost_groups[key], quantity_groups[key], catalogue
+        )
+        for key in sorted(identities)
+    ]
+    return {
+        **metadata(filters),
+        "alignment_policy": "whole_periods_no_proration_v1",
+        "groups": labels(groups, report_labels(reader)),
+        "group_count": len(groups),
+    }
+
+
+def average_minor(total, months):
+    """Average money per covered month, halves away from zero and unknown without months."""
+    if total is None or not months:
+        return None
+    halves = (2 * abs(total) + months) // (2 * months)
+    return -halves if total < 0 else halves
+
+
+def covered_months(rows, start, end):
+    """Count the calendar months whose billed periods really cover the window."""
+    if not start or not end:
+        return 0
+    months = set()
+    for row in rows:
+        if not row["period_start"] or not row["period_end"]:
+            continue
+        lower = max(start, date.fromisoformat(row["period_start"]))
+        upper = min(end + timedelta(days=1), date.fromisoformat(row["period_end"]))
+        while lower < upper:
+            months.add((lower.year, lower.month))
+            lower = date(lower.year + lower.month // 12, lower.month % 12 + 1, 1)
+    return len(months)
+
+
+def period_bounds(filters, allocations):
+    """The selected window, or the span of the billed periods actually in scope."""
+    starts = sorted(row["period_start"] for row in allocations if row["period_start"])
+    ends = sorted(row["period_end"] for row in allocations if row["period_end"])
+    return (
+        filters.get("date_from") or (date.fromisoformat(starts[0]) if starts else None),
+        filters.get("date_to")
+        or (date.fromisoformat(ends[-1]) - timedelta(days=1) if ends else None),
+    )
+
+
+def cost_cutoff(filters, allocations):
+    """Latest billed invoice date in scope; the baseline years are cut on the same day."""
+    latest = max((date.fromisoformat(row["invoice_date"]) for row in allocations), default=None)
+    if latest is None:
+        return filters.get("date_to")
+    return min(latest, filters["date_to"]) if filters.get("date_to") else latest
+
+
+def cost_windows(filters, cutoff):
+    """The request window and its two baselines, shifted back whole years."""
+    focus = (cutoff or filters.get("date_to") or datetime.now(UTC).date()).year
+    start, end = filters.get("date_from"), filters.get("date_to")
+    aligned_year = (
+        start
+        and end
+        and start.year == end.year
+        and (start.month, start.day) == (1, 1)
+        and (end.month, end.day) == (12, 31)
+    )
+    if start and end and not aligned_year and end - start <= timedelta(days=366):
+        # A month, a season or a rolling year compares with the same span a year and two
+        # years earlier, not with a whole calendar year that covers eleven more months.
+        return [
+            {
+                "year": end.year - offset,
+                "date_from": shift_year(start, start.year - offset),
+                "date_to": shift_year(end, end.year - offset),
             }
-            cost_groups[key].append(row)
-        for row in quantity_rows:
-            fraction = row["subcategory"] if row["utility"] == "waste" else ""
-            key = (row["property_id"], row["utility"], row["unit"], fraction, "SEK")
-            identities.setdefault(
-                key,
-                {
-                    "property_id": row["property_id"],
-                    "property_name": row["property_name"],
-                    "utility": row["utility"],
-                    "unit": row["unit"],
-                    "subcategory": fraction,
-                    "currency": "SEK",
-                },
-            )
-            quantity_groups[key].append(row)
-        if len(identities) > MAX_GROUPS:
-            raise ReportTooBroad("10,000 aligned unit-cost groups")
-        groups = [
-            alignment_group(
-                reader, filters, identities[key], cost_groups[key], quantity_groups[key], catalogue
-            )
-            for key in sorted(identities)
+            for offset in (2, 1, 0)
         ]
+    windows = []
+    for offset in (2, 1, 0):
+        year = focus - offset
+        lower = date(year, 1, 1)
+        upper = shift_year(cutoff, year) if cutoff else date(year, 12, 31)
+        if filters.get("date_from") and filters["date_from"].year == year:
+            lower = max(lower, filters["date_from"])
+        if filters.get("date_to") and filters["date_to"].year == year:
+            upper = min(upper, filters["date_to"])
+        windows.append({"year": year, "date_from": lower, "date_to": upper})
+    return windows
+
+
+def request_sources(rows, filters):
+    """The allocations inside the request's own window; comparison windows cut later."""
+    lower = filters["date_from"].isoformat() if filters.get("date_from") else None
+    upper = filters["date_to"].isoformat() if filters.get("date_to") else None
+    return [
+        row
+        for row in rows
+        if (not lower or row["invoice_date"] >= lower)
+        and (not upper or row["invoice_date"] <= upper)
+    ]
+
+
+def window_sources(rows, window):
+    lower, upper = window["date_from"].isoformat(), window["date_to"].isoformat()
+    return [row for row in rows if lower <= row["invoice_date"] <= upper]
+
+
+def cost_figures(rows, window):
+    """One category or household total in one window, with its own month divisor."""
+    sources = window_sources(rows, window)
+    total = exact_total(sources, "gross_minor")
+    months = covered_months(sources, window["date_from"], window["date_to"])
+    return {
+        **window,
+        "gross_minor": total,
+        "months": months,
+        "average_minor": average_minor(total, months),
+        "state": "absent" if not sources else "unknown" if total is None else "recorded",
+    }
+
+
+def change_reasons(previous, current):
+    """Only reuse a comparison when both periods have complete, known observations."""
+    reasons = []
+    for figures in (current, previous):
+        if figures["state"] == "unknown":
+            reasons.append("unknown_amount")
+        elif figures["state"] == "absent":
+            reasons.append("missing_observations")
+    return reasons
+
+
+def comparison(previous, current, reader, filters):
+    """One like-for-like change with its coverage qualification and shared wording."""
+    reasons = change_reasons(previous, current)
+    for figures in (current, previous):
+        coverage = cost_coverage(
+            reader,
+            {
+                **filters,
+                "date_from": figures["date_from"],
+                "date_to": figures["date_to"],
+            },
+        )
+        if coverage["status"] != "complete":
+            reasons.append("invoice_coverage_incomplete")
+    return comparison_value(current["gross_minor"], previous["gross_minor"], reasons)
+
+
+def cost_details(rows, keys, start, end):
+    """Per-property and per-subcategory rows that add up to their own total row."""
+    details = []
+    for key, sources in sorted(
+        grouped(rows, keys).items(),
+        key=lambda pair: tuple(value if value is not None else "" for value in pair[0]),
+    ):
+        total = exact_total(sources, "gross_minor")
+        months = covered_months(sources, start, end)
+        details.append(
+            {
+                **dict(zip(keys, key, strict=True)),
+                "gross_minor": total,
+                "months": months,
+                "average_minor": average_minor(total, months),
+            }
+        )
+    return details
+
+
+def month_bars(rows, windows):
+    """Twelve months with one bar per comparison year, sized against the page peak."""
+    by_month = defaultdict(list)
+    for row in rows:
+        by_month[row["invoice_date"][:7]].append(row)
+    bars = []
+    for month in range(1, 13):
+        values = []
+        for window in windows:
+            lower, upper = window["date_from"].isoformat(), window["date_to"].isoformat()
+            sources = [
+                row
+                for row in by_month[f"{window['year']:04d}-{month:02d}"]
+                if lower <= row["invoice_date"] <= upper
+            ]
+            total = exact_total(sources, "gross_minor")
+            values.append(
+                {
+                    "year": window["year"],
+                    "gross_minor": total,
+                    "state": "absent"
+                    if not sources
+                    else "unknown"
+                    if total is None
+                    else "credit"
+                    if total < 0
+                    else "zero"
+                    if total == 0
+                    else "recorded",
+                }
+            )
+        bars.append({"month": month, "month_name": MONTH_NAMES[month - 1], "values": values})
+    peak = max((value["gross_minor"] or 0 for bar in bars for value in bar["values"]), default=0)
+    for bar in bars:
+        for value in bar["values"]:
+            value["width"] = max(0, round((value["gross_minor"] or 0) * 100 / max(peak, 1)))
+    return bars
+
+
+def quantity_month_bars(rows, windows):
+    """Twelve months with one bar per comparison year, in the rows' own unit."""
+    by_month = defaultdict(list)
+    for row in rows:
+        by_month[row["invoice_date"][:7]].append(row)
+    bars = []
+    for month in range(1, 13):
+        values = []
+        for window in windows:
+            lower, upper = window["date_from"].isoformat(), window["date_to"].isoformat()
+            sources = [
+                row
+                for row in by_month[f"{window['year']:04d}-{month:02d}"]
+                if lower <= row["invoice_date"] <= upper
+            ]
+            quantities = [row["quantity_milli"] for row in sources]
+            total = None if any(value is None for value in quantities) else sum(quantities)
+            values.append(
+                {
+                    "year": window["year"],
+                    "quantity_milli": total,
+                    "state": "absent"
+                    if not sources
+                    else "unknown"
+                    if total is None
+                    else "credit"
+                    if total < 0
+                    else "zero"
+                    if total == 0
+                    else "recorded",
+                }
+            )
+        bars.append({"month": month, "month_name": MONTH_NAMES[month - 1], "values": values})
+    peak = max(
+        (abs(value["quantity_milli"] or 0) for bar in bars for value in bar["values"]),
+        default=0,
+    )
+    for bar in bars:
+        for value in bar["values"]:
+            value["width"] = max(0, round(abs(value["quantity_milli"] or 0) * 100 / max(peak, 1)))
+    return bars
+
+
+def unit_cost_rows(groups):
+    """Effective rates in whole currency units per billed unit."""
+    for group in groups:
+        rate = group["rate_minor_per_unit"]
+        group["rate"] = f"{Decimal(rate) / 100:.4f}" if rate is not None else None
+    return groups
+
+
+def page_currency(allocations):
+    """One currency code for the page, or nothing when the rows disagree."""
+    currencies = sorted({row["currency"] for row in allocations})
+    return currencies[0] if len(currencies) == 1 else None
+
+
+def read_overview_report(*, filters):
+    """Household totals and one three-year card per category, without the usage view."""
+    with reporting_reader() as database:
+        reader = ReportingSnapshot(database, filters)
+        allocations = reader.selected(filters, "costs", dates=False)
+        scoped = request_sources(allocations, filters)
+        cutoff = cost_cutoff(filters, scoped)
+        windows = cost_windows(filters, cutoff)
+        cards = []
+        for category in sorted({row["category"] for row in allocations}):
+            rows = [row for row in allocations if row["category"] == category]
+            figures = [cost_figures(rows, window) for window in windows]
+            if not any(figures[index]["state"] != "absent" for index in (1, 2)):
+                continue
+            previous, current = figures[-2], figures[-1]
+            difference = (
+                current["gross_minor"] - previous["gross_minor"]
+                if current["gross_minor"] is not None and previous["gross_minor"] is not None
+                else None
+            )
+            cards.append(
+                {
+                    "category": category,
+                    "category_label": CATEGORY_LABELS.get(category, category),
+                    "years": figures,
+                    "difference": difference,
+                    "change": comparison(previous, current, reader, filters),
+                }
+            )
+        start, end = period_bounds(filters, scoped)
+        total, months = (
+            exact_total(scoped, "gross_minor"),
+            covered_months(scoped, start, end),
+        )
+        current = cost_figures(allocations, windows[-1])
         return {
-            **metadata(filters),
-            "alignment_policy": "whole_periods_no_proration_v1",
-            "groups": labels(groups, report_labels(reader)),
-            "group_count": len(groups),
+            "period": {
+                "date_from": start,
+                "date_to": end,
+                "gross_minor": total,
+                "months": months,
+                "average_minor": average_minor(total, months),
+                "state": "absent" if not scoped else "unknown" if total is None else "recorded",
+            },
+            "cards": cards,
+            "cutoff": cutoff,
+            "coverage": cost_coverage(
+                reader,
+                {**filters, "date_from": current["date_from"], "date_to": current["date_to"]},
+            ),
+            "years": [window["year"] for window in windows],
+            "currency": page_currency(scoped),
+            **read_invoice_counts(reader, {row["invoice_id"] for row in scoped}),
+        }
+
+
+def read_costs_report(*, filters):
+    """Month bars per category with the year totals and window total they add up to."""
+    with reporting_reader() as database:
+        reader = ReportingSnapshot(database, filters)
+        allocations = reader.selected(filters, "costs", dates=False)
+        scoped = request_sources(allocations, filters)
+        cutoff = cost_cutoff(filters, scoped)
+        windows = cost_windows(filters, cutoff)
+        start, end = period_bounds(filters, scoped)
+        categories = []
+        for category in sorted({row["category"] for row in allocations}):
+            rows = [row for row in allocations if row["category"] == category]
+            category_rows = [row for row in scoped if row["category"] == category]
+            figures = [cost_figures(rows, window) for window in windows]
+            if not category_rows and not any(
+                figures[index]["state"] != "absent" for index in (1, 2)
+            ):
+                continue
+            total = exact_total(category_rows, "gross_minor")
+            months = covered_months(category_rows, start, end)
+            categories.append(
+                {
+                    "category": category,
+                    "category_label": CATEGORY_LABELS.get(category, category),
+                    "years": figures,
+                    "monthly": month_bars(rows, windows),
+                    "gross_minor": total,
+                    "months": months,
+                    "average_minor": average_minor(total, months),
+                    "state": "absent"
+                    if not category_rows
+                    else "unknown"
+                    if total is None
+                    else "recorded",
+                }
+            )
+        total, months = exact_total(scoped, "gross_minor"), covered_months(scoped, start, end)
+        current = cost_figures(allocations, windows[-1])
+        return {
+            "period": {
+                "date_from": start,
+                "date_to": end,
+                "gross_minor": total,
+                "months": months,
+                "average_minor": average_minor(total, months),
+                "state": "absent" if not scoped else "unknown" if total is None else "recorded",
+            },
+            "categories": categories,
+            "cutoff": cutoff,
+            "coverage": cost_coverage(
+                reader,
+                {**filters, "date_from": current["date_from"], "date_to": current["date_to"]},
+            ),
+            "years": [window["year"] for window in windows],
+            "currency": page_currency(scoped),
         }

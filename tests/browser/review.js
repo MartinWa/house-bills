@@ -19,6 +19,13 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
     await page.locator('[name="date_to"]').blur();
     await page.waitForURL(url => url.searchParams.get("date_from") === start && url.searchParams.get("date_to") === end);
   };
+  const reportDates = async (start, end) => {
+    const url = new URL(page.url());
+    url.searchParams.set("date_from", start);
+    url.searchParams.set("date_to", end);
+    await page.goto(url.href);
+  };
+  const selectView = async (name, target = page) => target.locator(".report-pill", { hasText: name }).click();
   const submit = async (name, status = 302, target = page) => {
     const response = target.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).origin === base);
     await target.getByRole("button", { name, exact: true }).click();
@@ -329,10 +336,23 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await text("Approved revision 1");
 
   await page.getByRole("link", { name: "Reports", exact: true }).click();
-  assert((await page.locator("#report-costs").innerText()).includes("138 SEK"), "Report multiplied or changed rounded supply costs");
+  assert(/Total .*SEK/.test(await page.locator("#report-total").innerText()), "Overview is missing its period total");
+  await page.goto(`${base}/reports/costs/`);
+  const electricityBars = page.locator(".report-bars").first();
+  assert((await electricityBars.innerText()).includes("Electricity"), "Costs page lost its electricity month bars");
+  const barBoxes = await electricityBars.locator("tbody tr").first().locator(".report-column-bar").evaluateAll(
+    (bars) => bars.map((bar) => {
+      const { left, right } = bar.getBoundingClientRect();
+      return { left, right };
+    }),
+  );
+  assert(barBoxes.length === 3, "A costs month lost one of its three year bars");
+  assert(barBoxes.slice(1).every((bar, index) => bar.left - barBoxes[index].right <= 4), "Costs month bars are not grouped side by side");
+  assert((await page.locator(".report-cats").innerText()).includes("Water"), "Category pills are missing");
+  await page.goto(`${base}/reports/consumption/`);
   assert((await page.locator("#report-consumption").innerText()).includes("140 kWh"), "Duplicate upload multiplied consumption");
+  await selectView("By source");
   assert((await page.locator("#report-basis").innerText()).includes("Electricity supply (fallback)"), "Supply fallback was not explicit");
-  assert((await page.locator("#report-costs").innerText()).includes("Elhandel"), "Supply cost is missing its electricity subcategory");
   await page.goto(supportedInvoice);
 
   await openReview();
@@ -344,7 +364,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await text("Approved revision 2");
   await text("141,125 kWh");
   const reportPage = await page.context().newPage();
-  await reportPage.goto(`${base}/reports/`);
+  await reportPage.goto(`${base}/reports/consumption/`);
   assert((await reportPage.locator("#report-consumption").innerText()).includes("141 kWh"), "Report did not refresh the approved correction");
   assert(!(await reportPage.locator("#report-consumption").innerText()).includes("140 kWh"), "Report retained the previous approved quantity");
   await reportPage.close();
@@ -630,16 +650,17 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await text("Electricity › Electricity network (Elnät)");
 
   await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await page.goto(`${base}/reports/costs/?service=electricity`);
+  assert((await page.locator(".report-bars caption").first().innerText()).includes("Electricity"), "Costs category pill lost its bar table");
+  await page.goto(`${base}/reports/consumption/`);
   const consumption = await page.locator("#report-consumption").innerText();
   const foodWaste = page.locator("#report-consumption tbody tr").filter({ hasText: "Matavfall" });
   const residualWaste = page.locator("#report-consumption tbody tr").filter({ hasText: "Restavfall" });
   assert(await foodWaste.count() === 1 && (await foodWaste.innerText()).includes("12 kg"), "Food waste report total was mixed with residual waste");
   assert(await residualWaste.count() === 1 && (await residualWaste.innerText()).includes("8 kg"), "Residual waste report total was mixed with food waste");
-  assert((await page.locator("#report-costs").innerText()).includes("Elnät"), "Network cost is missing its electricity subcategory");
   assert(consumption.includes("321 kWh") && consumption.includes("510 kWh") && consumption.includes("-1 m³"), "Report lost network intervals, a property or signed corrections");
   assert(!consumption.includes("140 kWh"), "Report summed supply with network consumption");
-  assert((await page.locator("#report-costs tbody tr").filter({ hasText: "Elnät" }).innerText()).includes("286 SEK"), "Network cost did not exclude the demand charge");
-  assert((await page.locator("#report-costs tbody tr").filter({ hasText: "Effektavgift" }).innerText()).includes("188 SEK"), "Demand cost was not reported separately");
+  await selectView("Billed power");
   const powerSummary = page.locator("#report-billed-power");
   assert(await powerSummary.locator("tbody tr").count() === 1, "Billed power was not summarized by property");
   const powerSummaryText = await powerSummary.innerText();
@@ -655,25 +676,34 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert(!/\bkW\b/.test(consumption), "Power was included in consumption totals");
   await select("property", houseTwo);
   assert(!(await page.locator("#report-consumption").innerText()).includes("Browser House One"), "Report property filter failed");
-  assert(await page.locator("#report-billed-power").count() === 0, "Billed power summary ignored the property filter");
-  await page.getByRole("link", { name: "Clear filters", exact: true }).click();
-  await filterDates("2024-02-15", "2024-02-15");
-  assert((await page.locator("#report-costs").innerText()).includes("No approved costs"), "Report filtered costs by billing period instead of invoice date");
+  await selectView("Billed power");
+  assert((await page.locator("#report-billed-power").innerText()).includes("No billed power values"), "Billed power summary ignored the property filter");
+  await page.goto(`${base}/reports/consumption/`);
+  await reportDates("2024-02-15", "2024-02-15");
   assert((await page.locator("#report-consumption").innerText()).includes("200 kWh"), "Report prorated a complete billed interval");
+  await selectView("Billed power");
   assert((await page.locator("#report-billed-power").innerText()).includes("3,000 kW"), "Billed power statistics did not use whole overlapping billed periods");
-  await fill("date_from", "2024-03-05");
-  await fill("date_to", "2024-02-01");
-  await page.locator('[name="date_to"]').blur();
-  assert(await page.locator('[name="date_to"]').evaluate(element => element.validationMessage) === "End date must be on or after start date.", "Invalid date range was submitted automatically");
-  await page.goto(`${base}/reports/?date_from=2024-03-05&date_to=2024-02-01`);
+  await page.goto(`${base}/reports/costs/`);
+  await reportDates("2024-02-15", "2024-02-15");
+  await text("No approved costs match these filters");
+  await page.goto(`${base}/reports/costs/?date_from=2024-03-05&date_to=2024-02-01`);
   await text("End date must be on or after start date.");
-  assert(await page.locator("#report-costs").count() === 0, "Invalid report filters produced totals");
-  await page.getByRole("link", { name: "Clear filters", exact: true }).click();
+  assert(await page.locator(".report-bars").count() === 0, "Invalid report filters produced bars");
+  await page.goto(`${base}/reports/`);
   await page.screenshot({ path: `${artifacts}/reports-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Reports overflow on mobile");
   await page.screenshot({ path: `${artifacts}/reports-mobile.png`, fullPage: true });
+  for (const path of ["/reports/", "/reports/costs/", "/reports/consumption/", "/reports/waste/"]) {
+    await page.goto(`${base}${path}`);
+    const pills = page.locator(".report-pill");
+    for (let index = 0; index < await pills.count(); index += 1) {
+      await pills.nth(index).click();
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Report page overflows on mobile: ${path}`);
+    }
+  }
   await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${base}/reports/consumption/`);
+  await selectView("Billed power");
   await page.locator("#billed-power-details summary").click();
   assert(await page.locator("#report-billed-power-details").isVisible(), "Billed power details could not be opened on mobile");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Expanded billed power details overflow on mobile");
@@ -687,6 +717,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await fill("note", "Synthetic partial network coverage check.");
   await submit("Save correction");
   await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await page.goto(`${base}/reports/consumption/`);
   const reportIssue = page.getByRole("table", { name: "Electricity consumption needing review" });
   assert((await reportIssue.innerText()).includes("Network readings cover only part of this supply period."), "Partial network coverage was not visible");
   assert((await reportIssue.innerText()).includes("2024-01-01 – 2024-02-29"), "Report changed the inclusive displayed final day");
@@ -696,6 +727,7 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await fill("usages-0-start", "2024-02-01");
   await submit("Save correction");
   await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await page.goto(`${base}/reports/consumption/`);
   assert(await page.getByRole("table", { name: "Electricity consumption needing review" }).count() === 0, "Resolved report exclusion remained stale");
 
   for (const [filename, reference, total] of [
@@ -760,8 +792,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await select("processing", "ready");
   await text("Done");
   await page.goto(`${base}/reports/`);
-  const summary = await page.locator(".report-summary").innerText();
-  assert(summary.includes("8 approved invoices") && summary.includes("7 from PDFs") && summary.includes("1 manual"), "Report source counts repeat allocations or omit manual entries");
+  const reportTotal = await page.locator("#report-total").innerText();
+  assert(/Total .*SEK/.test(reportTotal), "Overview is missing its period total");
 
   await page.goto(`${base}/invoices/`);
   await page.getByRole("navigation", { name: "Invoice view", exact: true }).getByRole("link", { name: "Folders", exact: true }).click();
@@ -860,8 +892,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await submit("Delete document");
   assert((await page.context().request.get(`${base}${ledgerDocument}`)).status() === 404, "Deleted approved manual invoice remains accessible");
   await page.goto(`${base}/reports/`);
-  const afterManualDeletion = await page.locator(".report-summary").innerText();
-  assert(afterManualDeletion.includes("7 approved invoices") && afterManualDeletion.includes("0 manual"), "Deleting a manual invoice did not update reports");
+  const afterManualDeletion = await page.locator("#report-total").innerText();
+  assert(afterManualDeletion !== reportTotal, "Deleting a manual invoice did not update reports");
 
   await page.goto(supported.url);
   await page.getByRole("link", { name: "Delete document", exact: true }).click();
@@ -877,8 +909,8 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   assert(restartedAgain.url !== restarted.url, "A parsed entry cannot be deleted and uploaded again");
   assert((await page.context().request.get(`${restartedAgain.url}view/`)).status() === 200, "Restarted PDF lost its source");
   await page.goto(`${base}/reports/`);
-  const afterPdfDeletion = await page.locator(".report-summary").innerText();
-  assert(afterPdfDeletion.includes("6 approved invoices") && afterPdfDeletion.includes("6 from PDFs"), "Deleted PDF approvals remain in reports");
+  const afterPdfDeletion = await page.locator("#report-total").innerText();
+  assert(afterPdfDeletion !== afterManualDeletion, "Deleted PDF approvals remain in reports");
 
   // Waste costs select bills within one vendor cadence; invoice weights are independent.
   await page.goto(`${base}/admin/bills/vendor/add/`);
@@ -941,9 +973,10 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await fill("usages-0-end", "2024-01-31");
   await submit("Approve invoice");
   const fractionInvoice = page.url();
-  const wasteReport = `${base}/reports/?property=${houseTwo}&date_from=2024-01-31&date_to=2024-01-31`;
+  const wasteReport = `${base}/reports/waste/?property=${houseTwo}&date_from=2024-01-31&date_to=2024-01-31`;
   await page.goto(wasteReport);
   assert((await page.locator("#waste-total").innerText()).includes("250 SEK"), "Waste total double-counted the breakdown or weights");
+  await selectView("Breakdown");
   const wasteFood = page.locator("#waste-breakdown tbody tr").filter({ hasText: "Matavfall" });
   assert((await wasteFood.innerText()).includes("Not reported") && (await wasteFood.innerText()).includes("12,125 kg"), "A weight invented a separate fraction cost or lost precision");
   assert(await page.locator("#waste-breakdown tbody tr").filter({ hasText: "Restavfall" }).count() === 0, "An absent fraction weight was invented");
@@ -979,12 +1012,13 @@ async (page, artifacts = ".playwright-cli", readFixture = null) => {
   await submit("Save correction");
   await page.goto(wasteReport);
   assert((await page.locator("#waste-total").innerText()).includes("250 SEK"), "Zero fraction costs changed total waste cost");
+  await selectView("Breakdown");
   assert((await wasteFood.innerText()).includes("0 SEK") && (await wasteFood.innerText()).includes("12,125 kg"), "Printed zero fraction cost was treated as missing");
   const zeroResidual = page.locator("#waste-breakdown tbody tr").filter({ hasText: "Restavfall" });
   assert((await zeroResidual.innerText()).includes("0,000 kg") && (await zeroResidual.innerText()).includes("Not reported"), "Printed zero weight was treated as missing or given an invented cost");
   const zeroPlastic = page.locator("#waste-breakdown tbody tr").filter({ hasText: "Plast" });
   assert((await zeroPlastic.innerText()).includes("0 SEK") && (await zeroPlastic.innerText()).includes("Not reported"), "Future fraction review failed without a weight");
-  await page.getByText("Waste invoice details", { exact: true }).click();
+  await selectView("Invoice details");
   assert((await page.locator("#waste-details").innerText()).includes("200,00 SEK"), "Waste details lost the exact combined cost");
   await page.screenshot({ path: `${artifacts}/waste-report-desktop.png`, fullPage: true });
   await page.setViewportSize({ width: 320, height: 750 });

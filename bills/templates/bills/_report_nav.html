@@ -1,0 +1,5 @@
+<nav class="report-nav" aria-label="Report sections">
+  <a href="{% url 'bills:reports' %}{% if nav_query %}?{{ nav_query }}{% endif %}"{% if section == 'reports' %} aria-current="page"{% endif %}>Overview</a>
+  <a href="{% url 'bills:reports_costs' %}{% if nav_query %}?{{ nav_query }}{% endif %}"{% if section == 'reports_costs' %} aria-current="page"{% endif %}>Costs</a>
+  <a href="{% url 'bills:reports_consumption' %}{% if nav_query %}?{{ nav_query }}{% endif %}"{% if section == 'reports_consumption' %} aria-current="page"{% endif %}>Consumption</a>
+</nav>

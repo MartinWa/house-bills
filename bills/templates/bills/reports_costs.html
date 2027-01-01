@@ -1,0 +1,32 @@
+{% extends "bills/base.html" %}
+{% load bill_values %}
+{% block title %}Costs · House Bills{% endblock %}
+{% block content %}
+  <div class="report-head">
+    <h2>Costs</h2>
+    {% include "bills/_report_property.html" %}
+  </div>
+  {% include "bills/_report_nav.html" %}
+  {% include "bills/_report_toolbar.html" %}
+  {% if unavailable %}
+    <p role="alert">Reports are unavailable. Try again shortly.</p>
+  {% elif not form.errors %}
+    <p class="report-total" id="report-total">{% if period.state == 'absent' %}No approved costs match these filters{% else %}Total <strong>{{ period.gross_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</strong> · average <strong>{{ period.average_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</strong> per month{% endif %}</p>
+    {% if category_pills %}
+      <nav class="report-cats" aria-label="Category">
+        {% for pill in category_pills %}<a href="{{ pill.url }}"{% if pill.active %} aria-current="page"{% endif %}>{{ pill.label }}</a>{% endfor %}
+      </nav>
+    {% endif %}
+    {% for category in categories %}
+      <div class="table-scroll">
+        <table class="report-bars">
+          <caption>{{ category.category_label }} · {{ category.gross_minor|money_whole }}{% if currency %} {{ currency }}{% endif %}</caption>
+          <thead><tr><th scope="col">Month</th><th scope="col" class="report-legend">{% for year in years %}<span class="report-legend-item"><span class="report-swatch report-bar-year{{ forloop.counter0 }}"></span>{{ year }}</span>{% endfor %}</th><th scope="col" class="report-focus-head">{{ years|last }}</th></tr></thead>
+          <tbody>{% for row in category.monthly %}{% include "bills/_report_month_bars.html" with row=row %}{% endfor %}</tbody>
+        </table>
+      </div>
+    {% empty %}
+      <p>No approved costs match these filters.</p>
+    {% endfor %}
+  {% endif %}
+{% endblock %}

@@ -1,13 +1,18 @@
 # Approved reporting
 
-**Reports** shows current approved service costs and billed consumption, with property
-and date filters. Approval and correction appear on the next request. Proposals,
-failed extraction attempts and earlier approval revisions do not contribute to totals.
-Reports require login and are never cached. Invoices transcribed without an original
-PDF contribute normally. A compact summary counts distinct approved invoices and
-splits them into PDF and manual sources. Counts cover invoices represented in the
-filtered costs, selected consumption or consumption issues; shared allocations do
-not count an invoice more than once.
+**Reports** has four sections behind one shared period and property toolbar: an overview
+and separate costs, consumption and waste pages. Approval and correction appear on the
+next request. Proposals, failed extraction attempts and earlier approval revisions do
+not contribute to totals. Reports require login and are never cached. Invoices
+transcribed without an original PDF contribute normally.
+
+Each section counts only the invoices that contribute to that section. The overview
+counts the invoices that carry the selected costs and splits them into PDF and manual
+sources; the consumption page resolves the source of the invoices behind its totals,
+selected consumption and review issues. A shared allocation never counts an invoice
+twice inside one section. Section invoice sets are not unioned, so the overview count
+can differ from the historical `read_report` union when an invoice's billed period
+overlaps the filter while its invoice date does not.
 
 Cost totals and the Consumption table display whole numbers, rounded after summing
 exact stored units, with halves rounded away from zero. Waste weights and invoice
@@ -63,6 +68,81 @@ Active regular services without vendors show **Needs vendor**. Assigned vendors
 without applicable schedules show **Needs billing schedule**. Configuration links
 lead to the appropriate editors. The service detail table also retains occasional,
 ended and disabled activity and vendor history.
+
+## Report sections
+
+Each page title carries the property selector on its right, so the property is one choice
+per page and the period presets are the only date control: a report has no date inputs.
+The presets set `date_from`/`date_to`; with neither date a report covers every approved
+fact. On costs the category is a pill row above the bars. Section links keep the period and
+the property and drop the category: the waste page is always waste and the consumption page
+is always billed usage.
+
+Each page states one headline figure in a green box above its content: the period total
+and average per month on the overview and the costs page, the total per utility and unit
+on consumption, and the waste total on waste. The divider behind an average is not shown;
+the number is the total divided by the billed months it covers.
+
+Consumption and waste show one view at a time. Below the green box, a row of pills selects
+the view: consumption offers totals, by source and billed power, and waste offers totals,
+breakdown and invoice details. The pills are radio buttons: CSS `:has()` reveals the
+selected panel, so the page needs no JavaScript, and a browser without `:has()` shows every
+panel. The pills and the cost categories are a plain underlined tab strip, so the filled
+section bar is the only segmented control on the page.
+
+**Overview** shows the household total for the selected period and its average per month,
+then one card per category comparing the focus year with the two earlier years. Each
+card's note states the months the focus year covers, and the focus year row states its
+difference against the year before it in currency, so the card does not repeat a divisor
+under every year. The percentage comparison and its coverage caveats stay in the
+[analytical API](api/analytics-contract.md); the page shows the difference itself. The
+invoice counts and the missing-bill count are available from the invoice list and the
+coverage page, not from this page.
+
+**Costs** shows month-by-month bars for the three years, one table per category, each
+captioned with its total for the selected period. The category pills narrow the page to
+one category. The per-property rows and the effective unit cost block belong to the
+[analytical API](api/analytics-contract.md) only; the page does not show them.
+
+Every month row holds the three year bars side by side as one cluster, scaled against the
+page peak, with the focus year's exact figure in its own column at the right. The other
+two years' figures are in each bar's tooltip and in the API; printing all three under
+every bar made the rows read as scattered numbers rather than a chart, and a month with no
+bills for that year keeps a visible stub rather than a label.
+
+**Consumption** leads with the same month bars, one table per utility and unit, then the
+consumption totals, the source and basis breakdown, billed power and the electricity
+review issues. **Waste** keeps the waste total, the per-property totals, the fraction
+breakdown and the invoice details. The waste page is reachable by URL but is no longer one
+of the section links.
+
+**Comparison windows.** A window shorter than a year — a month, a season or a rolling
+year — compares with the same span one and two years earlier, so last November is measured
+against the two earlier Novembers. A whole calendar year or an undated request keeps the
+calendar-year windows.
+
+**Average per month.** Months are counted from billed periods, not from invoices. For a
+category and window, the total is the sum of the gross amounts whose invoice date falls
+in the window, and the divisor is the number of calendar months that any of those
+allocations cover inside the window, taken from `period_start` and `period_end`. A
+quarterly bill counts three months and an annual tank emptying counts twelve. A credit
+carries the same billed period as the bill it corrects, so both map to the same months
+and cannot double-count them. If any contributing gross amount is unknown, the total
+and the average stay unknown rather than averaging only the known months. Categories
+cover different months, so per-category averages do not add up to the household average;
+each average states its own divisor.
+
+**Partial periods.** The current year runs to the last billed day in scope, and both
+baseline years are cut on the same day, so a comparison is like-for-like. When either
+window's bill coverage is incomplete, the change is shown as unavailable with its
+reason, using the same wording as the analytical API.
+
+**Unit cost block.** The effective rate block is deliberately undated: it uses whole
+billed periods, so a narrow date preset never turns it into an unavailable rate. Each
+row states the periods it covers, one row per property, utility and waste fraction.
+Combined or unrelated waste costs keep no per-kg rate, and no category-level rate is
+computed. The full rule is in the
+[analytics contract](api/analytics-contract.md#period-aligned-effective-unit-costs).
 
 ## SQL views
 
@@ -251,6 +331,16 @@ The Reports page opens the existing application database with SQLite `mode=ro` a
 Normal IMMEDIATE approval writes can proceed in WAL mode while the report keeps its
 previous complete snapshot. The next request sees the committed revision. The
 application creates no separate reporting database and needs no refresh status.
+
+The canonical electricity selection is cached in-process, because evaluating it costs
+about two seconds on real data. One read-only marker query over invoices, usage,
+billing sections, properties, vendors and subcategories compares counts, the latest
+approval time, the review-revision sum, quantity and amount sums and the label names,
+so any approval, correction, rename or deletion moves it. An entry is keyed by the
+resolved database path and the property ids, bounded like every other fact read, and at
+most eight entries are kept. Cached rows are copied on read, so labels are never written
+into them, and a lock guards the mapping against the two server threads. Cost
+allocations, coverage, unit costs, waste and the response itself are never cached.
 
 [Manual invoices without an original](review.md#manual-invoices-without-an-original)
 are included in costs and in the source counts;

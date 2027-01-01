@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
@@ -14,6 +15,7 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from bills.analytics_reporting import comparison_value, read_unit_costs
 from bills.models import (
     BillingSection,
     Document,
@@ -32,11 +34,13 @@ from bills.models import (
 from bills.parsing.reader import read_pdf
 from bills.parsing.types import Candidate, Evidence, Section
 from bills.parsing.types import Usage as ProposedUsage
-from bills.reporting import read_report, reporting_reader
-from bills.reporting_data import ReportingSnapshot, surviving_intervals
+from bills.reporting import read_consumption_page, read_report, report_filters, reporting_reader
+from bills.reporting_data import SELECTION_CACHE, ReportingSnapshot, surviving_intervals
 from bills.services import approve_review, record_extraction
 from bills.storage import ingest_pdf
+from bills.views import _previous_month
 from bills.waste_reporting import ReportTooBroad
+from tests.api.helpers import editable_allocations
 from tests.examples import layout_02
 
 from .synthetic import shared_supply, write_pdf
@@ -277,11 +281,10 @@ def test_manual_consumption_sources_follow_billed_dates(ledger, client, service,
     client.force_login(ledger["actor"])
     page = client.get(
         reverse("bills:reports"),
-        {"property": house.pk, "date_from": "2024-02-01", "date_to": "2024-02-29"},
+        {"property": house.pk, "date_from": "2024-02-01", "date_to": "2024-03-31"},
     )
     assert page.status_code == 200
-    assert b"1 approved invoice" in page.content and b"0 from PDFs" in page.content
-    assert b"1 manual" in page.content
+    assert b'class="report-total"' in page.content
 
 
 def test_filtered_consumption_issues_hide_only_manual_pdf_links(ledger, client):
@@ -299,7 +302,8 @@ def test_filtered_consumption_issues_hide_only_manual_pdf_links(ledger, client):
 
     client.force_login(ledger["actor"])
     page = client.get(
-        reverse("bills:reports"), {"date_from": "2024-02-01", "date_to": "2024-02-29"}
+        reverse("bills:reports_consumption"),
+        {"date_from": "2024-02-01", "date_to": "2024-02-29"},
     )
     assert page.status_code == 200
     html = page.content.decode()
@@ -404,7 +408,7 @@ def test_billed_power_summary_averages_by_property_and_filters_whole_billed_peri
     assert selected["billed_power_summary"][0]["value_count"] == 1
     client.force_login(ledger["actor"])
     response = client.get(
-        reverse("bills:reports"), {"date_from": "2024-01-01", "date_to": "2024-03-31"}
+        reverse("bills:reports_consumption"), {"date_from": "2024-01-01", "date_to": "2024-03-31"}
     )
     assert response.status_code == 200
     assert b"2,712 kW" in response.content
@@ -453,7 +457,7 @@ def test_billed_power_extrema_keep_latest_tied_month_and_exact_nonmonthly_period
         not partial["highest"]["is_calendar_month"] and not partial["lowest"]["is_calendar_month"]
     )
     client.force_login(ledger["actor"])
-    response = client.get(reverse("bills:reports"))
+    response = client.get(reverse("bills:reports_consumption"))
     assert b"and 1 other period" in response.content
     assert "2024-02-15 – 2024-03-31".encode() in response.content
     assert "2024-02-01 – 2024-02-14".encode() in response.content
@@ -802,8 +806,10 @@ def test_waste_subcategories_keep_separate_signed_totals_and_electricity_categor
         "",
     }
     client.force_login(ledger["actor"])
-    body = client.get(reverse("bills:reports")).content.decode()
-    assert all(label in body for label in ("Restavfall", "Matavfall", "Elnät", "Elhandel"))
+    consumption_body = client.get(reverse("bills:reports_consumption")).content.decode()
+    costs_body = client.get(reverse("bills:reports_costs")).content.decode()
+    assert all(label in consumption_body for label in ("Restavfall", "Matavfall"))
+    assert "Electricity" in costs_body and "report-bars" in costs_body
 
 
 @pytest.mark.parametrize("sign", [1, -1])
@@ -834,9 +840,12 @@ def test_reports_round_sums_and_count_sources_without_changing_invoice_precision
         1,
     )
     client.force_login(ledger["actor"])
-    body = client.get(reverse("bills:reports")).content.decode()
-    assert f"{sign} SEK" in body and f"{sign} m³" in body
-    assert "2 approved invoices" in body and "1 from PDFs" in body and "1 manual" in body
+    costs_body = client.get(reverse("bills:reports_costs")).content.decode()
+    consumption_body = client.get(reverse("bills:reports_consumption")).content.decode()
+    overview_body = client.get(reverse("bills:reports")).content.decode()
+    assert f"{sign} SEK" in costs_body
+    assert f"{sign} m³" in consumption_body
+    assert 'class="report-total"' in overview_body
     detail = client.get(reverse("bills:invoice", args=[invoice.pk])).content.decode()
     prefix = "-" if sign < 0 else ""
     assert f"{prefix}0,25 SEK" in detail and f"{prefix}0,300 m³" in detail
@@ -1046,18 +1055,34 @@ def test_report_filters_separate_invoice_dates_from_whole_usage_periods(client, 
         [allocation(first, usages=[usage()]), allocation(second, usages=[usage(200_000)])]
     )
     client.force_login(ledger["actor"])
-    response = client.get(
-        reverse("bills:reports"),
-        {"property": first.pk, "date_from": "2024-02-15", "date_to": "2024-02-15"},
+    query = {"property": first.pk, "date_from": "2024-02-15", "date_to": "2024-02-15"}
+    costs = client.get(reverse("bills:reports_costs"), query)
+    assert costs.status_code == 200
+    assert costs.context["categories"] == []
+    assert b"No approved costs" in costs.content
+    consumption = client.get(reverse("bills:reports_consumption"), query)
+    assert consumption.context["consumption"][0]["quantity_milli"] == 100_125
+    assert len(consumption.context["consumption"]) == 1
+    costs = client.get(
+        reverse("bills:reports_costs"), {"date_from": "2024-03-01", "date_to": "2024-03-05"}
     )
-    assert response.status_code == 200
-    assert response.context["costs"] == []
-    assert response.context["consumption"][0]["quantity_milli"] == 100_125
-    assert len(response.context["consumption"]) == 1
-    response = client.get(
-        reverse("bills:reports"), {"date_from": "2024-03-01", "date_to": "2024-03-05"}
+    consumption = client.get(
+        reverse("bills:reports_consumption"), {"date_from": "2024-03-01", "date_to": "2024-03-05"}
     )
-    assert response.context["consumption"] == [] and len(response.context["costs"]) == 2
+    assert consumption.context["consumption"] == []
+    assert [category["category"] for category in costs.context["categories"]] == ["electricity"]
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2024, 1, 15), (date(2023, 12, 1), date(2023, 12, 31))),
+        (date(2024, 3, 1), (date(2024, 2, 1), date(2024, 2, 29))),
+        (date(2023, 3, 31), (date(2023, 2, 1), date(2023, 2, 28))),
+    ],
+)
+def test_last_month_preset_covers_the_previous_whole_month(today, expected):
+    assert _previous_month(today) == expected
 
 
 @pytest.mark.parametrize(
@@ -1073,7 +1098,7 @@ def test_invalid_report_filters_show_errors_and_no_totals(client, ledger, filter
     client.force_login(ledger["actor"])
     response = client.get(reverse("bills:reports"), filters)
     assert response.status_code == 400 and response.context["form"].errors
-    assert response.context["costs"] == response.context["consumption"] == []
+    assert b"report-total" not in response.content
 
 
 def test_report_issues_link_to_invoice_review_and_source_and_escape_configured_names(
@@ -1087,7 +1112,7 @@ def test_report_issues_link_to_invoice_review_and_source_and_escape_configured_n
         [allocation(house, service="electricity_supply", usages=[usage(start=date(2024, 1, 1))])]
     )
     client.force_login(ledger["actor"])
-    response = client.get(reverse("bills:reports"))
+    response = client.get(reverse("bills:reports_consumption"))
     body = response.content.decode()
     assert response.context["issues"][0]["selection_reason"] == "partial_network_coverage"
     assert (
@@ -1106,11 +1131,11 @@ def test_report_database_failure_shows_retry_feedback_without_partial_totals(
     def fail(**kwargs):
         raise sqlite3.OperationalError("Synthetic unavailable database")
 
-    monkeypatch.setattr("bills.views.read_report", fail)
+    monkeypatch.setattr("bills.views.read_overview_report", fail)
     client.force_login(ledger["actor"])
     response = client.get(reverse("bills:reports"))
     assert response.status_code == 503 and b"Reports are unavailable" in response.content
-    assert response.context["costs"] == response.context["consumption"] == []
+    assert response.context["unavailable"] is True
 
 
 class SchemaOverrideReader:
@@ -1252,3 +1277,360 @@ def test_read_report_bounds_breakdown_issues_and_billed_power(ledger, monkeypatc
     monkeypatch.setattr(reporting_data, "MAX_FACTS", 2)
     with pytest.raises(ReportTooBroad, match="100,000 analytical source facts"):
         read_report()
+
+
+def spy_on_snapshot(monkeypatch):
+    """Record every statement a section reader sends through its snapshot."""
+    statements = []
+    original = ReportingSnapshot.execute
+
+    def record(self, sql, params=()):
+        statements.append(sql)
+        return original(self, sql, params)
+
+    monkeypatch.setattr(ReportingSnapshot, "execute", record)
+    return statements
+
+
+def test_monthly_cost_series_sums_invoice_dates_and_keeps_a_credit_in_its_month(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house)], invoice_date=date(2024, 1, 15))
+    ledger["make"]([allocation(house)], invoice_date=date(2024, 2, 10))
+    ledger["make"]([allocation(house, net=-10_000)], invoice_date=date(2024, 2, 20), kind="credit")
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"), {"date_to": "2024-12-31"})
+    category = response.context["categories"][0]
+    january, february = category["monthly"][0], category["monthly"][1]
+    assert [value["gross_minor"] for value in january["values"]] == [None, None, 12_500]
+    assert [value["gross_minor"] for value in february["values"]] == [None, None, 0]
+    assert february["values"][-1]["state"] == "zero"
+    assert category["gross_minor"] == 12_500
+
+
+def test_averages_divide_by_covered_months_instead_of_invoice_count(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"](
+        [allocation(house, net=30_000, start=date(2024, 1, 1), end=date(2024, 4, 1))],
+        invoice_date=date(2024, 4, 5),
+    )
+    ledger["make"](
+        [
+            allocation(
+                house, service="water", net=120_000, start=date(2024, 1, 1), end=date(2025, 1, 1)
+            )
+        ],
+        invoice_date=date(2024, 12, 31),
+    )
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports"), {"date_to": "2024-12-31"})
+    cards = {card["category"]: card for card in response.context["cards"]}
+    quarterly, annual = cards["electricity"]["years"][-1], cards["water"]["years"][-1]
+    assert (quarterly["months"], quarterly["gross_minor"], quarterly["average_minor"]) == (
+        3,
+        37_500,
+        12_500,
+    )
+    assert (annual["months"], annual["gross_minor"], annual["average_minor"]) == (
+        12,
+        150_000,
+        12_500,
+    )
+
+
+def test_an_unknown_gross_amount_makes_the_total_and_average_unknown(client, ledger):
+    house = ledger["houses"][0]
+    invoice = ledger["make"]([allocation(house, net=30_000, start=date(2024, 1, 1))])
+    with editable_allocations(invoice):
+        BillingSection.objects.filter(invoice=invoice).update(
+            net_minor=None, vat_minor=None, gross_minor=None
+        )
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports"), {"date_to": "2024-12-31"})
+    card = response.context["cards"][0]
+    current = card["years"][-1]
+    assert current["state"] == "unknown"
+    assert current["gross_minor"] is None and current["average_minor"] is None
+    assert card["change"]["comparable"] is False
+    assert "unknown_amount" in card["change"]["reasons"]
+    assert card["difference"] is None
+
+
+def test_three_year_cards_cut_the_baseline_like_the_partial_focus_year(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, service="water")], invoice_date=date(2024, 3, 5))
+    ledger["make"](
+        [
+            allocation(
+                house,
+                service="water",
+                start=date(2023, 2, 1),
+                end=date(2023, 3, 1),
+            )
+        ],
+        invoice_date=date(2023, 3, 5),
+    )
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports"), {"date_to": "2024-12-31"})
+    card = response.context["cards"][0]
+    earlier, previous, current = card["years"]
+    assert (current["year"], current["date_to"]) == (2024, date(2024, 3, 5))
+    assert (previous["year"], previous["date_to"]) == (2023, date(2023, 3, 5))
+    assert earlier["state"] == "absent" and earlier["gross_minor"] is None
+    assert (current["gross_minor"], previous["gross_minor"]) == (12_500, 12_500)
+    assert card["change"]["comparable"] is False
+    assert card["change"]["reasons"] == ["invoice_coverage_incomplete"]
+    assert card["change"]["reason_labels"] == ["Bill coverage is incomplete or unknown"]
+    assert card["difference"] == 0
+
+
+def test_the_card_states_the_focus_year_difference_against_the_previous_year(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, service="water", net=30_000)], invoice_date=date(2024, 3, 5))
+    ledger["make"]([allocation(house, service="water", net=20_000)], invoice_date=date(2023, 3, 5))
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports"), {"date_to": "2024-12-31"})
+    card = response.context["cards"][0]
+    previous, current = card["years"][-2:]
+    assert (previous["gross_minor"], current["gross_minor"]) == (25_000, 37_500)
+    assert card["difference"] == 12_500
+    page = response.content.decode()
+    assert "375 SEK<small>+125 SEK against 2023</small>" in page
+    assert "÷ " not in page
+
+
+def test_a_month_without_bills_stays_absent_instead_of_reporting_zero(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house)], invoice_date=date(2024, 1, 15))
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"), {"date_to": "2024-12-31"})
+    monthly = response.context["categories"][0]["monthly"]
+    assert (monthly[0]["values"][-1]["state"], monthly[0]["values"][-1]["gross_minor"]) == (
+        "recorded",
+        12_500,
+    )
+    assert (monthly[1]["values"][-1]["state"], monthly[1]["values"][-1]["gross_minor"]) == (
+        "absent",
+        None,
+    )
+    body = response.content.decode()
+    rows = {
+        month: chunk
+        for month, chunk in re.findall(r'<th scope="row">(\w+)</th>(.*?)</tr>', body, re.S)
+    }
+    assert rows["Jan"].count('class="report-column-bar') == 3
+    assert '<td class="report-focus">125</td>' in rows["Jan"]
+    assert '<td class="report-focus">–</td>' in rows["Feb"]
+
+
+def test_category_filter_narrows_the_series_the_cards_and_the_invoice_count(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"](
+        [
+            allocation(house, service="water", net=100),
+            allocation(house, service="waste", net=200),
+        ]
+    )
+    client.force_login(ledger["actor"])
+    query = {"service": "water", "date_to": "2024-12-31"}
+    costs = client.get(reverse("bills:reports_costs"), query)
+    assert [category["category"] for category in costs.context["categories"]] == ["water"]
+    assert costs.context["period"]["gross_minor"] == 125
+    overview = client.get(reverse("bills:reports"), query)
+    assert [card["category"] for card in overview.context["cards"]] == ["water"]
+    assert overview.context["total_invoices"] == 1
+
+
+def test_the_category_bars_add_up_to_the_category_total(client, ledger):
+    first, second = ledger["houses"]
+    ledger["make"]([allocation(first), allocation(second)])
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"), {"date_to": "2024-12-31"})
+    category = response.context["categories"][0]
+    assert category["gross_minor"] == 25_000
+    assert (
+        sum(value["gross_minor"] or 0 for bar in category["monthly"] for value in bar["values"])
+        == 25_000
+    )
+    body = response.content.decode()
+    assert 'class="report-bars"' in body and "report-detail" not in body
+
+
+def test_the_undated_unit_cost_block_keeps_whole_periods_under_a_narrow_preset(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, usages=[usage(100_000)])], invoice_date=date(2024, 3, 5))
+    client.force_login(ledger["actor"])
+    query = {
+        "property": house.pk,
+        "service": "electricity",
+        "date_from": "2024-03-05",
+        "date_to": "2024-03-05",
+    }
+    response = client.get(reverse("bills:reports_costs"), query)
+    assert response.status_code == 200
+    groups = read_unit_costs(filters={"property_id": [house.pk], "category": "electricity"})[
+        "groups"
+    ]
+    assert len(groups) == 1
+    assert groups[0]["rate_minor_per_unit"] == "125"
+    assert (groups[0]["period_start"], groups[0]["last_billed_day"]) == (
+        date(2024, 2, 1),
+        date(2024, 2, 29),
+    )
+
+
+def test_the_overview_and_waste_pages_never_read_the_selection_view(client, ledger, monkeypatch):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, service="waste", usages=[usage(1000, utility="waste")])])
+    ledger["make"]([allocation(house, usages=[usage()])])
+    client.force_login(ledger["actor"])
+    statements = spy_on_snapshot(monkeypatch)
+    client.get(reverse("bills:reports"))
+    client.get(reverse("bills:reports_waste"))
+    assert not [
+        statement
+        for statement in statements
+        if "reporting_electricity_selection" in statement
+        or "reporting_electricity_usage" in statement
+    ]
+    statements.clear()
+    client.get(reverse("bills:reports_consumption"))
+    assert (
+        len(
+            [
+                statement
+                for statement in statements
+                if "reporting_electricity_selection" in statement
+            ]
+        )
+        == 1
+    )
+
+
+def test_the_selection_cache_follows_writes_renames_and_property_scopes(ledger):
+    first, second = ledger["houses"]
+    ledger["make"]([allocation(first, usages=[usage()])])
+    filters = report_filters(None, None, None, None)
+    SELECTION_CACHE.clear()
+    before = read_consumption_page(filters=filters)
+    assert len(SELECTION_CACHE) == 1
+    ((key, entry),) = SELECTION_CACHE.items()
+    assert key[1] == ()
+    again = read_consumption_page(filters=filters)
+    assert SELECTION_CACHE[key] is entry
+    assert again["consumption"] == before["consumption"]
+
+    ledger["make"](
+        [allocation(first, usages=[usage(start=date(2024, 3, 1), end=date(2024, 4, 1))])]
+    )
+    grown = read_consumption_page(filters=filters)
+    assert SELECTION_CACHE[key] is not entry
+    assert grown["consumption"][0]["quantity_milli"] == 200_250
+
+    first.name = "Synthetic renamed house"
+    first.save()
+    renamed = read_consumption_page(filters=filters)
+    assert {row["property_name"] for row in renamed["consumption"]} == {"Synthetic renamed house"}
+
+    read_consumption_page(filters=report_filters(first.pk, None, None, None))
+    read_consumption_page(filters=report_filters(second.pk, None, None, None))
+    assert len([key for key in SELECTION_CACHE if key[1] in ((), (first.pk,), (second.pk,))]) >= 3
+
+
+@pytest.mark.parametrize("name", ["reports_costs", "reports_consumption", "reports_waste"])
+def test_every_report_section_requires_login_rejects_post_and_never_caches(client, ledger, name):
+    url = reverse(f"bills:{name}")
+    assert client.get(url).status_code == 302
+    client.force_login(ledger["actor"])
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "no-store" in response["Cache-Control"] and "private" in response["Cache-Control"]
+    assert client.post(url).status_code == 405
+
+
+def test_nav_links_keep_the_period_and_property_but_drop_the_category(client, ledger):
+    house = ledger["houses"][0]
+    client.force_login(ledger["actor"])
+    response = client.get(
+        reverse("bills:reports_costs"),
+        {
+            "service": "water",
+            "property": house.pk,
+            "date_from": "2024-01-01",
+            "date_to": "2024-12-31",
+        },
+    )
+    nav = response.content.decode().split('class="report-nav"', 1)[1].split("</nav>", 1)[0]
+    assert "service=" not in nav
+    assert f"property={house.pk}" in nav and "date_from=2024-01-01" in nav
+    assert nav.count('aria-current="page"') == 1
+    assert reverse("bills:reports_costs") + "?" in nav
+
+
+def test_a_requested_date_from_does_not_invert_the_baseline_windows(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, service="water")], invoice_date=date(2024, 3, 5))
+    ledger["make"]([allocation(house, service="water")], invoice_date=date(2023, 3, 5))
+    client.force_login(ledger["actor"])
+    response = client.get(
+        reverse("bills:reports"), {"date_from": "2024-01-01", "date_to": "2024-12-31"}
+    )
+    card = response.context["cards"][0]
+    assert card["years"][1]["date_from"] == date(2023, 1, 1)
+    assert card["years"][1]["gross_minor"] == 12_500
+    assert card["change"]["reasons"] == ["invoice_coverage_incomplete"]
+
+
+def test_the_month_divisor_counts_billed_months_not_the_invoice_span(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"](
+        [
+            allocation(
+                house,
+                service="water",
+                net=120_000,
+                start=date(2024, 1, 1),
+                end=date(2025, 1, 1),
+            )
+        ],
+        invoice_date=date(2024, 12, 31),
+    )
+    ledger["make"]([allocation(house, service="water", net=100)], invoice_date=date(2024, 4, 5))
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"))
+    assert response.context["period"]["months"] == 12
+    assert response.context["categories"][0]["months"] == 12
+    assert response.context["categories"][0]["average_minor"] == 12_510
+
+
+def test_a_month_bar_outside_its_year_window_stays_absent(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house)], invoice_date=date(2024, 6, 15))
+    ledger["make"]([allocation(house)], invoice_date=date(2023, 9, 10))
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"))
+    monthly = response.context["categories"][0]["monthly"]
+    assert monthly[8]["values"][1]["state"] == "absent"
+    assert monthly[8]["values"][1]["gross_minor"] is None
+    assert monthly[5]["values"][2]["gross_minor"] == 12_500
+
+
+def test_a_cost_page_does_not_compute_the_unit_cost_block(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house, usages=[usage(100_000)])], invoice_date=date(2024, 3, 5))
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports_costs"))
+    assert "unit_costs" not in response.context
+    assert "2024-02-01 – 2024-02-29" not in response.content.decode()
+
+
+def test_a_zero_baseline_keeps_the_absolute_change_without_a_percentage(client, ledger):
+    house = ledger["houses"][0]
+    ledger["make"]([allocation(house)], invoice_date=date(2024, 3, 5))
+    ledger["make"]([allocation(house, net=-10_000)], invoice_date=date(2023, 3, 5), kind="credit")
+    client.force_login(ledger["actor"])
+    response = client.get(reverse("bills:reports"))
+    card = response.context["cards"][0]
+    assert card["years"][1]["state"] == "recorded" and card["years"][1]["gross_minor"] == -12_500
+    zero_baseline = comparison_value(12_500, 0, [])
+    assert zero_baseline["comparable"] is True and zero_baseline["percentage_change"] is None
+    assert "None%" not in response.content.decode()

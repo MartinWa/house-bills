@@ -13,7 +13,18 @@ from pathlib import Path
 def seed():
     from django.contrib.auth import get_user_model
 
-    from bills.models import BillingSection, Document, Invoice, Property, Usage, Vendor
+    from bills.models import (
+        BillingSection,
+        Document,
+        Invoice,
+        Property,
+        PropertyService,
+        ServiceCostSchedule,
+        ServiceVendorAssignment,
+        Usage,
+        Vendor,
+        VendorBillingSchedule,
+    )
 
     owner = get_user_model().objects.create_user("synthetic-benchmark")
     houses = Property.objects.bulk_create(
@@ -94,6 +105,55 @@ def seed():
             for section in sections
         ]
     )
+    # Coverage checks need real services, vendors and schedules, or they short-circuit.
+    services = PropertyService.objects.bulk_create(
+        [
+            PropertyService(
+                property=house,
+                category=category,
+                subcategory_id=subcategory,
+                mode="regular",
+                start_month=date(2014, 1, 1),
+            )
+            for house in houses
+            for category, subcategory in (
+                ("electricity", "electricity_network"),
+                ("electricity", "electricity_supply"),
+                ("water", None),
+                ("waste", "waste_collection"),
+            )
+        ]
+    )
+    assignments = ServiceVendorAssignment.objects.bulk_create(
+        [
+            ServiceVendorAssignment(
+                property_service=service, vendor=vendor, start_month=date(2014, 1, 1)
+            )
+            for service in services
+        ]
+    )
+    VendorBillingSchedule.objects.bulk_create(
+        [
+            VendorBillingSchedule(
+                vendor=vendor,
+                start_month=date(2014, 1, 1),
+                first_expected_month=date(2014, 1, 1),
+                frequency_months=1,
+            )
+        ]
+    )
+    ServiceCostSchedule.objects.bulk_create(
+        [
+            ServiceCostSchedule(
+                service_vendor_assignment=assignment,
+                start_month=date(2014, 1, 1),
+                first_expected_month=date(2014, 1, 1),
+                frequency_months=1,
+            )
+            for assignment in assignments
+            if assignment.property_service.category == "waste"
+        ]
+    )
     return houses[0].pk
 
 
@@ -110,8 +170,11 @@ def main():
         django.setup()
         from django.core.management import call_command
 
+        from bills.analytics_reporting import read_costs_report, read_overview_report
         from bills.api import schemas
         from bills.api_reporting import read_api_report
+        from bills.reporting import read_consumption_page, read_waste_page, report_filters
+        from bills.reporting_data import SELECTION_CACHE
 
         call_command("migrate", verbosity=0, interactive=False)
         house = seed()
@@ -169,6 +232,33 @@ def main():
                     "samples_ms": [round(value, 2) for value in timings[1:]],
                 }
             )
+        for reader_name, reader in (
+            ("web_overview", read_overview_report),
+            ("web_costs", read_costs_report),
+            ("web_consumption", read_consumption_page),
+            ("web_waste", read_waste_page),
+        ):
+            for period, bounds in (
+                ("all", (None, None)),
+                ("three_years", (date(2024, 1, 1), date(2026, 11, 15))),
+            ):
+                timings = []
+                for run in range(6):
+                    if run == 0:
+                        SELECTION_CACHE.clear()
+                    before = time.perf_counter()
+                    reader(filters=report_filters(house, None, *bounds))
+                    timings.append((time.perf_counter() - before) * 1000)
+                results.append(
+                    {
+                        "request": f"{reader_name}_{period}",
+                        "median_ms": round(statistics.median(timings[1:]), 2),
+                        "cold_ms": round(timings[0], 2),
+                        "payload_bytes": None,
+                        "group_count": None,
+                        "samples_ms": [round(value, 2) for value in timings[1:]],
+                    }
+                )
         report = {
             "dataset": "312 invoices / 1560 allocations / 1560 usage rows; two houses, 2014–2026",
             "representation": "compact" if args.compact else "default",
